@@ -14,13 +14,13 @@ import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 //? if <26.1 {
 /*import com.mojang.blaze3d.platform.DepthTestFunction;
 *///?}
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import dev.diorama.Diorama;
 //? if >=26.2 {
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
 import net.minecraft.client.renderer.BindGroupLayouts;
 //?}
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.pipeline.RenderPipelines;
 
 public final class DioramaPipelines {
 	/** The fog over unknown map areas: known-area mask in sampler 0, noise in sampler 1, details in sampler 2. */
@@ -143,13 +143,14 @@ public final class DioramaPipelines {
 
 	// Fabric: into vanilla's list, which shaders compile from. NeoForge constructs mods in parallel and
 	// that list isn't thread-safe, so there DioramaNeoForge hands the pipeline to NeoForge's
-	// RegisterRenderPipelinesEvent instead.
+	// RegisterRenderPipelinesEvent instead. From 26.4 there's no list: a pipeline compiles the first
+	// time a pass draws with it, for that pass's attachments.
 	private static RenderPipeline register(RenderPipeline pipeline) {
-		//? if fabric {
-		return RenderPipelines.register(pipeline);
-		//?} else {
-		/*return pipeline;
-		*///?}
+		//? if fabric && <26.4 {
+		/*return RenderPipelines.register(pipeline);
+		*///?} else {
+		return pipeline;
+		//?}
 	}
 
 	// Forces class loading so the pipeline is registered before shaders compile.

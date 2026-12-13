@@ -4,9 +4,10 @@ Needs JDK 25. Gradle downloads everything else.
 
 ## One source tree, many versions
 
-One source tree builds a jar for each supported Minecraft version, using [Stonecutter](https://codeberg.org/stonecutter/stonecutter). The source is written for the newest version, 26.3. Names that only changed between versions are translated by the replacements in `stonecutter.gradle.kts`. Code that differs in other ways sits in `//? if >=26.1 { … //?} else { /* … *///?}` blocks, with the older version commented out. Keep the active version at 26.3: the replacements only translate in one direction.
+One source tree builds a jar for each supported Minecraft version, using [Stonecutter](https://codeberg.org/stonecutter/stonecutter). The source is written for the newest version, 26.4. Names that only changed between versions are translated by the replacements in `stonecutter.gradle.kts`. Code that differs in other ways sits in `//? if >=26.1 { … //?} else { /* … *///?}` blocks, with the older version commented out. Keep the active version at 26.4: the replacements only translate in one direction.
 
 ```sh
+./gradlew :26.4:build
 ./gradlew :26.3:build
 ./gradlew :26.2:build
 ./gradlew :26.1:build   # also runs on 26.1.1 and 26.1.2
@@ -29,7 +30,7 @@ Forge 1.20.1 is where NeoForge forked from, so on Forge the NeoForge code in a b
 
 ## Game tests
 
-`./gradlew :26.3:runClientGameTest` (or `:1.21.11:runClientGameTest`) launches the game, creates a world and runs the default test scenarios. Each scenario asserts what it can measure and saves screenshots to `versions/<version>/build/run/clientGameTest/screenshots/` for the rest.
+`./gradlew :26.4:runClientGameTest` (or `:1.21.11:runClientGameTest`) launches the game, creates a world and runs the default test scenarios. Each scenario asserts what it can measure and saves screenshots to `versions/<version>/build/run/clientGameTest/screenshots/` for the rest.
 
 Set `DIORAMA_TESTS` to a comma-separated list to run only some of them:
 

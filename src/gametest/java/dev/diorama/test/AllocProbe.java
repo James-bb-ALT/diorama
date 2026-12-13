@@ -53,17 +53,17 @@ final class AllocProbe {
 		}
 		this.registered = true;
 		Identifier target = Diorama.id(this.element);
-		HudElementRegistry.attachElementBefore(target, Identifier.fromNamespaceAndPath("diorama-test", "alloc_a_" + this.element), (graphics, delta) -> {
+		HudElementRegistry.attachElementBefore(target, Identifier.fromNamespaceAndPath("diorama-test", "alloc_a_" + this.element), graphics -> {
 			if (this.counting) {
 				this.a = THREADS.getCurrentThreadAllocatedBytes();
 			}
 		});
-		HudElementRegistry.attachElementBefore(target, Identifier.fromNamespaceAndPath("diorama-test", "alloc_b_" + this.element), (graphics, delta) -> {
+		HudElementRegistry.attachElementBefore(target, Identifier.fromNamespaceAndPath("diorama-test", "alloc_b_" + this.element), graphics -> {
 			if (this.counting) {
 				this.b = THREADS.getCurrentThreadAllocatedBytes();
 			}
 		});
-		HudElementRegistry.attachElementAfter(target, Identifier.fromNamespaceAndPath("diorama-test", "alloc_c_" + this.element), (graphics, delta) -> {
+		HudElementRegistry.attachElementAfter(target, Identifier.fromNamespaceAndPath("diorama-test", "alloc_c_" + this.element), graphics -> {
 			if (this.counting && this.a != 0 && this.b != 0) {
 				long c = THREADS.getCurrentThreadAllocatedBytes();
 				long step = this.b - this.a;

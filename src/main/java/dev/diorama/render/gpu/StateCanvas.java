@@ -6,6 +6,7 @@ import dev.diorama.render.QuadElement;
 import dev.diorama.render.QuadsElement;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 //? if >=26.1 {
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
 //?} else {
@@ -14,13 +15,27 @@ import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.player.AbstractClientPlayer;
-import net.minecraft.client.renderer.RenderPipelines;
-import net.minecraft.client.renderer.texture.AbstractTexture;
+//? if >=26.4 {
+import net.minecraft.client.renderer.texture.TextureHandle;
+//?} else {
+/*import net.minecraft.client.renderer.texture.AbstractTexture;
+*///?}
 import net.minecraft.resources.Identifier;
 import org.joml.Matrix3x2f;
 
 // The MapCanvas from 1.21.6 on: every shape is a GUI element submitted to the frame's render state.
 final class StateCanvas implements MapCanvas {
+	// The map's own shaders as the GUI draws them, which from 26.4 is through a GUI pipeline.
+	//? if >=26.4 {
+	private static final GuiPipeline TILE = GuiPipeline.of(() -> DioramaPipelines.TILE);
+	private static final GuiPipeline TILE_NIGHT = GuiPipeline.of(() -> DioramaPipelines.TILE_NIGHT);
+	private static final GuiPipeline FOG = GuiPipeline.of(() -> DioramaPipelines.FOG);
+	//?} else {
+	/*private static final GuiPipeline TILE = DioramaPipelines.TILE;
+	private static final GuiPipeline TILE_NIGHT = DioramaPipelines.TILE_NIGHT;
+	private static final GuiPipeline FOG = DioramaPipelines.FOG;
+	*///?}
+
 	private final GuiGraphicsExtractor graphics;
 
 	StateCanvas(GuiGraphicsExtractor graphics) {
@@ -30,7 +45,7 @@ final class StateCanvas implements MapCanvas {
 	@Override
 	public void quad(MapTexture texture, Sampling sampling, float[] corners, float[] uvs, int argb) {
 		this.graphics.guiRenderState.addGuiElement(QuadElement.of(
-			sampling == Sampling.TILE_AREA ? DioramaPipelines.TILE : RenderPipelines.GUI_TEXTURED,
+			sampling == Sampling.TILE_AREA ? TILE : GuiPipeline.TEXTURED,
 			((StateTexture) texture).single(sampling),
 			new Matrix3x2f(this.graphics.pose()),
 			corners,
@@ -43,7 +58,7 @@ final class StateCanvas implements MapCanvas {
 	@Override
 	public void nightTile(MapTexture tile, Sampling sampling, MapTexture light, float[] corners, float[] uvs, int params) {
 		this.graphics.guiRenderState.addGuiElement(QuadElement.of(
-			DioramaPipelines.TILE_NIGHT,
+			TILE_NIGHT,
 			StateTexture.pair((StateTexture) tile, sampling, (StateTexture) light, Sampling.TILE_SMOOTH),
 			new Matrix3x2f(this.graphics.pose()),
 			corners,
@@ -56,7 +71,7 @@ final class StateCanvas implements MapCanvas {
 	@Override
 	public void solid(float[] corners, int argb) {
 		this.graphics.guiRenderState.addGuiElement(QuadElement.of(
-			RenderPipelines.GUI,
+			GuiPipeline.DEFAULT,
 			TextureSetup.noTexture(),
 			new Matrix3x2f(this.graphics.pose()),
 			corners,
@@ -68,48 +83,52 @@ final class StateCanvas implements MapCanvas {
 
 	@Override
 	public void blit(Identifier texture, int x, int y, int u, int v, int w, int h, int texW, int texH, int argb) {
-		this.graphics.blit(RenderPipelines.GUI_TEXTURED, texture, x, y, u, v, w, h, w, h, texW, texH, argb);
+		this.graphics.blit(GuiPipeline.TEXTURED, texture, x, y, u, v, w, h, w, h, texW, texH, argb);
 	}
 
 	@Override
 	public void solids(float[] xyz, int[] colors, int quads) {
 		this.graphics.guiRenderState.addGuiElement(QuadsElement.of(
-			RenderPipelines.GUI, TextureSetup.noTexture(), xyz, null, colors, quads, this.graphics.scissorStack.peek()
+			GuiPipeline.DEFAULT, TextureSetup.noTexture(), xyz, null, colors, quads, this.graphics.scissorStack.peek()
 		));
 	}
 
 	@Override
 	public void blits(Identifier texture, float[] xyz, float[] uvs, int[] colors, int quads) {
 		// Set up the way the GUI's own blit sets up a game texture.
-		AbstractTexture gameTexture = Minecraft.getInstance().getTextureManager().getTexture(texture);
-		//? if >=1.21.11 {
+		//? if >=26.4 {
+		TextureHandle gameTexture = Minecraft.getInstance().getTextureManager().getTexture(texture);
+		TextureSetup textures = TextureSetup.singleTexture(gameTexture.textureView(), gameTexture.sampler());
+		//?} else if >=1.21.11 {
+		/*AbstractTexture gameTexture = Minecraft.getInstance().getTextureManager().getTexture(texture);
 		TextureSetup textures = TextureSetup.singleTexture(gameTexture.getTextureView(), gameTexture.getSampler());
-		//?} else {
-		/*TextureSetup textures = TextureSetup.singleTexture(gameTexture.getTextureView());
+		*///?} else {
+		/*AbstractTexture gameTexture = Minecraft.getInstance().getTextureManager().getTexture(texture);
+		TextureSetup textures = TextureSetup.singleTexture(gameTexture.getTextureView());
 		*///?}
 		this.graphics.guiRenderState.addGuiElement(QuadsElement.of(
-			RenderPipelines.GUI_TEXTURED, textures, xyz, uvs, colors, quads, this.graphics.scissorStack.peek()
+			GuiPipeline.TEXTURED, textures, xyz, uvs, colors, quads, this.graphics.scissorStack.peek()
 		));
 	}
 
 	@Override
 	public void rects(MapTexture texture, Sampling sampling, float[] xyz, float[] uvs, int[] colors, int quads) {
 		this.graphics.guiRenderState.addGuiElement(QuadsElement.of(
-			RenderPipelines.GUI_TEXTURED, ((StateTexture) texture).single(sampling), xyz, uvs, colors, quads, this.graphics.scissorStack.peek()
+			GuiPipeline.TEXTURED, ((StateTexture) texture).single(sampling), xyz, uvs, colors, quads, this.graphics.scissorStack.peek()
 		));
 	}
 
 	@Override
 	public void solidsKept(float[] xyz, int[] colors, int quads) {
 		this.graphics.guiRenderState.addGuiElement(QuadsElement.kept(
-			RenderPipelines.GUI, TextureSetup.noTexture(), xyz, null, colors, quads, this.graphics.scissorStack.peek()
+			GuiPipeline.DEFAULT, TextureSetup.noTexture(), xyz, null, colors, quads, this.graphics.scissorStack.peek()
 		));
 	}
 
 	@Override
 	public void rectsKept(MapTexture texture, Sampling sampling, float[] xyz, float[] uvs, int[] colors, int quads) {
 		this.graphics.guiRenderState.addGuiElement(QuadsElement.kept(
-			RenderPipelines.GUI_TEXTURED, ((StateTexture) texture).single(sampling), xyz, uvs, colors, quads, this.graphics.scissorStack.peek()
+			GuiPipeline.TEXTURED, ((StateTexture) texture).single(sampling), xyz, uvs, colors, quads, this.graphics.scissorStack.peek()
 		));
 	}
 
@@ -137,7 +156,7 @@ final class StateCanvas implements MapCanvas {
 			}
 		}
 		this.graphics.guiRenderState.addGuiElement(QuadElement.of(
-			DioramaPipelines.FOG,
+			FOG,
 			StateTexture.triple((StateTexture) mask, Sampling.CLAMP_LINEAR, (StateTexture) noise, Sampling.REPEAT_LINEAR, (StateTexture) detail, Sampling.CLAMP_LINEAR),
 			pose,
 			corners,

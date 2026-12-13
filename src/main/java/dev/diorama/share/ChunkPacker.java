@@ -144,7 +144,7 @@ final class ChunkPacker {
 
 		CompoundTag out = new CompoundTag();
 		out.putInt("DataVersion", ChunkTags.dataVersion());
-		out.putString("Status", "minecraft:full");
+		out.putString(ChunkTags.STATUS, "minecraft:full");
 		out.putInt("xPos", chunkX);
 		out.putInt("zPos", chunkZ);
 		// No height maps: the client works them out from the blocks, which saves about half a kilobyte.
@@ -160,6 +160,14 @@ final class ChunkPacker {
 			if (!biomes.isEmpty()) {
 				kept.put("biomes", biomes);
 			}
+			//? if >=26.4 {
+			// A chunk saved before 26.4 has only its 4-block cells until the game loads it again
+			// (ChunkTags reads them in their place).
+			CompoundTag noiseBiomes = Nbt.compound(section, "noise_biomes");
+			if (biomes.isEmpty() && !noiseBiomes.isEmpty()) {
+				kept.put("noise_biomes", noiseBiomes);
+			}
+			//?}
 			if (y >= lo && y <= hi) {
 				PalettedContainer<BlockState> blocks = states.get(y);
 				if (blocks != null) {

@@ -198,7 +198,7 @@ final class FolderEditTest {
 		DioramaClientTest.clickAtGui(context, row[0], row[1]);
 		DioramaClientTest.clickAt(context, context.computeOnClient(mc -> {
 			for (var child : mc.gui.screen().children()) {
-				if (child instanceof Button button && button.visible && button.getMessage().getString().equals("Edit")) {
+				if (child instanceof Button button && button.isVisible() && button.getMessage().getString().equals("Edit")) {
 					return button;
 				}
 			}

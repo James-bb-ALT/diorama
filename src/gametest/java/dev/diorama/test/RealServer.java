@@ -165,7 +165,7 @@ final class RealServer implements AutoCloseable {
 
 	/** Joins a server at this host from the title screen, as the server list does, and waits until the player is in its world. */
 	static void joinAt(ClientGameTestContext context, String host, int port) {
-		ServerAddress address = new ServerAddress(host, port);
+		ServerAddress address = ServerAddress.parseString(host + ":" + port);
 		context.runOnClient(mc -> {
 			//? if >=1.21 {
 			ServerData data = new ServerData("Real server", address.getHost() + ":" + address.getPort(), ServerData.Type.OTHER);

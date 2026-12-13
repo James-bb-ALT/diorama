@@ -39,12 +39,12 @@ final class MapAllocProbe {
 			if (!(screen instanceof MapScreen)) {
 				return;
 			}
-			ScreenEvents.beforeExtract(screen).register((s, graphics, mouseX, mouseY, delta) -> {
+			ScreenEvents.beforeExtract(screen).register((s, graphics) -> {
 				if (counting) {
 					before = THREADS.getCurrentThreadAllocatedBytes();
 				}
 			});
-			ScreenEvents.afterExtract(screen).register((s, graphics, mouseX, mouseY, delta) -> {
+			ScreenEvents.afterExtract(screen).register((s, graphics) -> {
 				if (counting && before != 0) {
 					long bytes = THREADS.getCurrentThreadAllocatedBytes() - before - empty;
 					if (frames < SAMPLES.length) {

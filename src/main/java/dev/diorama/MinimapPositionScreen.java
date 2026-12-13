@@ -121,15 +121,15 @@ public final class MinimapPositionScreen extends Screen {
 	// The world shows behind it, with the minimap on it; without a world there's nothing to move.
 	//? if >=1.21 {
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractBackground(GuiGraphicsExtractor graphics) {
 		if (MinimapHud.shown() == null) {
-			super.extractBackground(graphics, mouseX, mouseY, a);
+			super.extractBackground(graphics);
 		}
 	}
 	//?}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		int[] box = MinimapHud.shown();
 		//? if <1.21 {
 		/*if (box == null) {
@@ -137,10 +137,10 @@ public final class MinimapPositionScreen extends Screen {
 		}
 		*///?}
 		if (box != null) {
-			boolean hovered = this.over(box, mouseX, mouseY);
+			boolean hovered = this.over(box, graphics.mouseX(), graphics.mouseY());
 			graphics.fill(box[0], box[1], box[0] + box[2], box[1] + box[3], this.dragging ? BOX_HELD : hovered ? BOX_HOVERED : BOX);
 		}
-		super.extractRenderState(graphics, mouseX, mouseY, a);
+		super.extractRenderState(graphics);
 		Component message = Component.translatable(box == null ? "diorama.position.not_in_world" : "diorama.position.help");
 		graphics.centeredText(this.font, message, this.width / 2, this.height / 6 + 128, 0xFFFFFFFF);
 	}

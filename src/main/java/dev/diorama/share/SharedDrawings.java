@@ -264,7 +264,7 @@ public final class SharedDrawings {
 	/** Whether a player is an operator, as the game's own commands that change the world ask. */
 	private static boolean op(ServerPlayer player) {
 		//? if >=1.21.11 {
-		return net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.Commands.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack());
+		return net.minecraft.commands.Commands.hasPermission(net.minecraft.commands.CommandPermissionLevels.LEVEL_GAMEMASTERS).test(player.createCommandSourceStack());
 		//?} else {
 		/*return player.createCommandSourceStack().hasPermission(2);
 		*///?}

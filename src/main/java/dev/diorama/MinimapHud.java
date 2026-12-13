@@ -94,10 +94,13 @@ public final class MinimapHud implements HudElement {
 	private long holdStart = -1;
 
 	@Override
-	//? if >=1.21 {
-	public void extractRenderState(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
+	//? if >=26.4 && fabric {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		float partialTick = graphics.deltaTracker().getGameTimeDeltaPartialTick(true);
+	//?} else if >=1.21 {
+	/*public void extractRenderState(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
 		float partialTick = deltaTracker.getGameTimeDeltaPartialTick(true);
-	//?} else {
+	*///?} else {
 	/*public void extractRenderState(GuiGraphicsExtractor graphics, float partialTick) {
 	*///?}
 		Minecraft mc = Minecraft.getInstance();

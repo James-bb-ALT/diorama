@@ -736,7 +736,7 @@ public final class WaypointListScreen extends Screen {
 	/** The direction button's caret, drawn over the button as {@code MapScreen} draws its slice buttons'. */
 	private void drawSortCaret(GuiGraphicsExtractor graphics) {
 		Button button = this.sortDirection;
-		if (button == null || !button.visible) {
+		if (button == null || !button.isVisible()) {
 			return;
 		}
 		int cx = button.getX() + button.getWidth() / 2;
@@ -944,7 +944,7 @@ public final class WaypointListScreen extends Screen {
 	}
 
 	private static void show(Button button, boolean shown) {
-		button.visible = shown;
+		button.setVisible(shown);
 		button.active = shown;
 	}
 
@@ -1021,8 +1021,8 @@ public final class WaypointListScreen extends Screen {
 
 	//? if >=1.21 {
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-		super.extractBackground(graphics, mouseX, mouseY, a);
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
 	//?} else {
 	/*// A 1.20.1 screen draws its own background, and its render method draws only the widgets.
 	@Override
@@ -1045,7 +1045,7 @@ public final class WaypointListScreen extends Screen {
 		if (this.empty) {
 			this.drawEmpty(graphics);
 		} else {
-			this.drawList(graphics, mouseX, mouseY);
+			this.drawList(graphics, graphics.mouseX(), graphics.mouseY());
 		}
 	}
 
@@ -1716,12 +1716,20 @@ public final class WaypointListScreen extends Screen {
 
 	//? if >=1.21 {
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		// The buttons under the open list of folders don't light up as the mouse goes over them.
-		boolean overMenu = this.folderMenu != null && this.folderMenu.contains(mouseX, mouseY);
-		super.extractRenderState(graphics, overMenu ? -1 : mouseX, overMenu ? -1 : mouseY, a);
+		boolean overMenu = this.folderMenu != null && this.folderMenu.contains(graphics.mouseX(), graphics.mouseY());
+		//? if >=26.4 {
+		if (overMenu) {
+			graphics.extractWithoutMouse(() -> super.extractRenderState(graphics));
+		} else {
+			super.extractRenderState(graphics);
+		}
+		//?} else {
+		/*super.extractRenderState(graphics, overMenu ? -1 : mouseX, overMenu ? -1 : mouseY, a);
+		*///?}
 		this.drawSortCaret(graphics);
-		this.drawFolderMenu(graphics, mouseX, mouseY);
+		this.drawFolderMenu(graphics, graphics.mouseX(), graphics.mouseY());
 	}
 	//?}
 

@@ -54,7 +54,7 @@ final class DayNightToggleTest {
 		openMap(context);
 
 		// World time at noon: the sun, and L shows the night.
-		check(wrong, context.computeOnClient(mc -> button(mc).visible), "The day and night button should show on the sky view");
+		check(wrong, context.computeOnClient(mc -> button(mc).isVisible()), "The day and night button should show on the sky view");
 		hover(context);
 		context.takeScreenshot("day-night-toggle-1-noon");
 		press(context);
@@ -103,7 +103,7 @@ final class DayNightToggleTest {
 		context.waitTicks(5);
 		boolean caves = context.computeOnClient(mc -> mc.gui.screen() instanceof MapScreen map && map.view() != null && map.view().layer() != TileKey.SURFACE);
 		if (caves) {
-			check(wrong, !context.computeOnClient(mc -> button(mc).visible), "The day and night button should hide in a cave view");
+			check(wrong, !context.computeOnClient(mc -> button(mc).isVisible()), "The day and night button should hide in a cave view");
 			press(context);
 			check(wrong, setting(context) == Settings.DayNight.DAY, "L in a cave view shouldn't change the setting, got " + setting(context));
 		} else {

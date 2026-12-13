@@ -31,7 +31,7 @@ Tests and a clean compile are the minimum. A change counts as working once it ha
 | Something between two players, or a server | A real dedicated server and real clients, with a picture from each side that matters. |
 | Another mod | That mod installed, with its name and version. |
 
-Say where you ran it: the Minecraft version, the loader, and singleplayer or server. Diorama ships for Fabric, NeoForge and Forge from 1.20.1 to 26.3, so say which of those you didn't run as well.
+Say where you ran it: the Minecraft version, the loader, and singleplayer or server. Diorama ships for Fabric, NeoForge and Forge from 1.20.1 to 26.4, so say which of those you didn't run as well.
 
 Before opening the pull request, run `./gradlew --continue compileJava`. It compiles every version, and most changes touch code they all share.
 

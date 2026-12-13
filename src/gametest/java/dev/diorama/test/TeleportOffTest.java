@@ -97,7 +97,7 @@ final class TeleportOffTest {
 		DioramaClientTest.clickAtGui(context, row[0], row[1]);
 		context.waitTicks(3);
 		Button face = context.computeOnClient(mc -> DioramaClientTest.buttonLabelled(mc.gui.screen(), "Face"));
-		if (!face.visible) {
+		if (!face.isVisible()) {
 			throw new AssertionError("Camp's row isn't selected: no Face button shows");
 		}
 		boolean listed = context.computeOnClient(mc -> shows(mc.gui.screen(), "Teleport"));
@@ -150,7 +150,7 @@ final class TeleportOffTest {
 	/** Whether the screen shows a widget with this label. */
 	private static boolean shows(Screen screen, String label) {
 		for (GuiEventListener child : screen.children()) {
-			if (child instanceof AbstractWidget widget && widget.visible && widget.getMessage().getString().equals(label)) {
+			if (child instanceof AbstractWidget widget && widget.isVisible() && widget.getMessage().getString().equals(label)) {
 				return true;
 			}
 		}

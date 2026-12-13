@@ -47,8 +47,11 @@ import org.jspecify.annotations.Nullable;
 public final class ServerAddresses {
 	private static final String FILE = "server-addresses.json";
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
-	/** A server world's folder: the address part, then the world by its level ID or seed. */
-	private static final Pattern WORLD_FOLDER = Pattern.compile("(server-.+-[0-9a-f]{8})-(?:id-[0-9a-f]{8}|world-[0-9a-f]{16})");
+	/**
+	 * A server world's folder: the address part, then the world by its level ID or seed, or from
+	 * 26.4, which sends no seed, by neither (see WorldKey.seedKey).
+	 */
+	private static final Pattern WORLD_FOLDER = Pattern.compile("(server-.+-[0-9a-f]{8})-(?:id-[0-9a-f]{8}|world-[0-9a-f]{16}|world)");
 	/** The address part's readable name and hash, for showing it. */
 	private static final Pattern ADDRESS = Pattern.compile("server-(.+)-[0-9a-f]{8}");
 

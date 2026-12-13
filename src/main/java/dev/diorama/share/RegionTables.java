@@ -198,10 +198,10 @@ final class RegionTables {
 	private static CollectFields fields() {
 		return new CollectFields(
 			new FieldSelector(IntTag.TYPE, "DataVersion"),
-			new FieldSelector(StringTag.TYPE, "Status"),
+			new FieldSelector(StringTag.TYPE, ChunkTags.STATUS),
 			new FieldSelector(LongTag.TYPE, "InhabitedTime"),
 			new FieldSelector(CompoundTag.TYPE, "Heightmaps"),
-			new FieldSelector(CompoundTag.TYPE, "below_zero_retrogen")
+			new FieldSelector(CompoundTag.TYPE, ChunkTags.RETROGEN)
 		);
 	}
 

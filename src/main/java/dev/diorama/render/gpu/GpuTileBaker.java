@@ -83,12 +83,16 @@ public final class GpuTileBaker {
 
 	/** Made on the first frame after a tile is queued, so a session without GPU baking never sets one up. */
 	private static final class Backend {
-		//? if >=26.2 {
-		// Raw OpenGL can be picked here too, on the OpenGL backend, to try it where the game is quick to run.
+		//? if >=26.4 {
+		// From 26.4 Minecraft's copy of the OpenGL state belongs to its device, out of reach, so
+		// there's no raw OpenGL bake (build.unobfuscated.gradle.kts leaves it out).
+		static final BakeBackend INSTANCE = new BlazeBakeBackend();
+		//?} else if >=26.2 {
+		/*// Raw OpenGL can be picked here too, on the OpenGL backend, to try it where the game is quick to run.
 		static final BakeBackend INSTANCE = "gl".equals(System.getProperty("diorama.gpuBakeBackend", System.getenv("DIORAMA_GPU_BAKE_BACKEND")))
 			? new GlBakeBackend()
 			: new BlazeBakeBackend();
-		//?} else {
+		*///?} else {
 		/*static final BakeBackend INSTANCE = new GlBakeBackend();
 		*///?}
 	}

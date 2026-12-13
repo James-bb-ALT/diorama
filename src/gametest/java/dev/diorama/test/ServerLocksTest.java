@@ -109,7 +109,7 @@ final class ServerLocksTest {
 		}, server -> {
 			String me = context.computeOnClient(mc -> mc.player.getName().getString());
 			server.command("op " + me);
-			context.waitFor(mc -> mc.getConnection().getCommands().getRoot().getChild("tp") != null, 400);
+			context.waitFor(mc -> dev.diorama.waypoint.Waypoints.serverCommands(mc.getConnection()).getChild("tp") != null, 400);
 			Waypoint camp = TeleportOffTest.camp(context);
 			TeleportOffTest.offered(context, camp, false, "locks-teleport");
 			context.runOnClient(mc -> WaypointStore.get().remove(camp));
@@ -257,7 +257,7 @@ final class ServerLocksTest {
 		String label = net.minecraft.network.chat.Component.translatable("diorama.settings." + key).getString();
 		double[] at = context.computeOnClient(mc -> {
 			for (GuiEventListener child : mc.gui.screen().children()) {
-				if (child instanceof AbstractWidget widget && widget.visible && widget.getMessage().getString().equals(label)) {
+				if (child instanceof AbstractWidget widget && widget.isVisible() && widget.getMessage().getString().equals(label)) {
 					if (widget.active == locked) {
 						throw new AssertionError(label + " is " + (widget.active ? "" : "not ") + "active with " + (locked ? "" : "no ") + "lock (" + name + ")");
 					}

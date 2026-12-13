@@ -326,8 +326,45 @@ public final class WorldKey {
 
 	/** The folder for a server's world before Diorama read level IDs. */
 	private static String seedKey(String address, ClientLevel level) {
-		return address + "-world-" + HexFormat.of().toHexDigits(((BiomeManagerAccessor) level.getBiomeManager()).diorama$biomeZoomSeed());
+		//? if >=26.4 {
+		// From 26.4 the client isn't sent the world's hashed seed, which named these folders. The one
+		// this address's map was last kept in carries on, so a map from an earlier version stays;
+		// an address with none gets a folder of its own without the seed.
+		String prefix = address + "-world-";
+		Path root = folder(address).getParent();
+		try (Stream<Path> found = Files.list(root)) {
+			return found.filter(path -> path.getFileName().toString().startsWith(prefix) && Files.isDirectory(path))
+				.max(java.util.Comparator.comparingLong(WorldKey::lastWritten))
+				.map(path -> path.getFileName().toString())
+				.orElse(address + "-world");
+		} catch (IOException e) {
+			return address + "-world";
+		}
+		//?} else {
+		/*return address + "-world-" + HexFormat.of().toHexDigits(((BiomeManagerAccessor) level.getBiomeManager()).diorama$biomeZoomSeed());
+		*///?}
 	}
+
+	//? if >=26.4 {
+	/**
+	 * When the map in a world's folder was last written: the newest of its folders down to the
+	 * tiles' own (dimension, then cave layer or zoom level), each of which changes when a tile is
+	 * saved into it.
+	 */
+	private static long lastWritten(Path folder) {
+		try (Stream<Path> folders = Files.walk(folder, 3)) {
+			long latest = Long.MIN_VALUE;
+			for (Path each : (Iterable<Path>) folders::iterator) {
+				if (Files.isDirectory(each)) {
+					latest = Math.max(latest, Files.getLastModifiedTime(each).toMillis());
+				}
+			}
+			return latest;
+		} catch (IOException | java.io.UncheckedIOException e) {
+			return Long.MIN_VALUE;
+		}
+	}
+	//?}
 
 	/**
 	 * The server named the level the client is in. If the level already has a folder, it keeps

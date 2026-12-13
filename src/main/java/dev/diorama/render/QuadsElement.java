@@ -2,7 +2,7 @@
 package dev.diorama.render;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import net.minecraft.client.gui.GuiPipeline;
 import java.util.Arrays;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
@@ -14,7 +14,7 @@ import org.jspecify.annotations.Nullable;
 // quad, optional UVs. For the radar's icons (IconBatch); one element per icon piece made the GUI's
 // layering search through every earlier piece, and drew each piece on its own.
 public record QuadsElement(
-	RenderPipeline pipeline,
+	GuiPipeline pipeline,
 	TextureSetup textureSetup,
 	float[] xyz,
 	float @Nullable [] uvs,
@@ -24,7 +24,7 @@ public record QuadsElement(
 	@Nullable ScreenRectangle bounds
 ) implements GuiElementRenderState {
 	public static QuadsElement of(
-		RenderPipeline pipeline, TextureSetup textures, float[] xyz, float @Nullable [] uvs, int[] colors, int quads, @Nullable ScreenRectangle scissor
+		GuiPipeline pipeline, TextureSetup textures, float[] xyz, float @Nullable [] uvs, int[] colors, int quads, @Nullable ScreenRectangle scissor
 	) {
 		return make(pipeline, textures, xyz, uvs, colors, quads, scissor, true);
 	}
@@ -34,13 +34,13 @@ public record QuadsElement(
 	 * alone until the frame has been drawn, so that drawing many quads a frame copies nothing.
 	 */
 	public static QuadsElement kept(
-		RenderPipeline pipeline, TextureSetup textures, float[] xyz, float @Nullable [] uvs, int[] colors, int quads, @Nullable ScreenRectangle scissor
+		GuiPipeline pipeline, TextureSetup textures, float[] xyz, float @Nullable [] uvs, int[] colors, int quads, @Nullable ScreenRectangle scissor
 	) {
 		return make(pipeline, textures, xyz, uvs, colors, quads, scissor, false);
 	}
 
 	private static QuadsElement make(
-		RenderPipeline pipeline, TextureSetup textures, float[] xyz, float @Nullable [] uvs, int[] colors, int quads, @Nullable ScreenRectangle scissor, boolean copy
+		GuiPipeline pipeline, TextureSetup textures, float[] xyz, float @Nullable [] uvs, int[] colors, int quads, @Nullable ScreenRectangle scissor, boolean copy
 	) {
 		float minX = Float.MAX_VALUE;
 		float minY = Float.MAX_VALUE;

@@ -36,7 +36,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 //?}
 //? if >=1.21.6 {
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 //?}
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -291,10 +291,18 @@ public final class SettingsScreen extends Screen {
 
 		// Vanilla's tab bar, over the settings side instead of the whole screen. It's drawn by hand
 		// (extractRenderState), clipped to the side: its separator line runs on past the last tab.
-		//? if >=26.2 {
-		MenuTabBar bar = MenuTabBar.builder(this.tabManager, this.side).addTabs(all).build();
+		//? if >=26.4 {
+		// From 26.4 the bar holds each tab's title, not the tab.
+		MenuTabBar.Builder builder = MenuTabBar.builder(this.tabManager, this.side);
+		for (Tab tab : all) {
+			builder.addTab(tab instanceof SettingsTab settingsTab ? settingsTab.title : ((AddonsTab) tab).title, tab);
+		}
+		MenuTabBar bar = builder.build();
 		bar.arrangeElements(this.side);
-		//?} else if >=26.1 {
+		//?} else if >=26.2 {
+		/*MenuTabBar bar = MenuTabBar.builder(this.tabManager, this.side).addTabs(all).build();
+		bar.arrangeElements(this.side);
+		*///?} else if >=26.1 {
 		/*TabNavigationBar bar = TabNavigationBar.builder(this.tabManager, this.side).addTabs(all).build();
 		bar.updateWidth(this.side);
 		*///?} else {
@@ -437,15 +445,15 @@ public final class SettingsScreen extends Screen {
 		}
 		List<AbstractWidget> hidden = new ArrayList<>();
 		for (AbstractWidget widget : this.tabWidgets) {
-			if (widget.visible && x >= widget.getX() && x < widget.getRight() && y >= widget.getY() && y < widget.getBottom()) {
-				widget.visible = false;
+			if (widget.isVisible() && x >= widget.getX() && x < widget.getRight() && y >= widget.getY() && y < widget.getBottom()) {
+				widget.setVisible(false);
 				hidden.add(widget);
 			}
 		}
 		try {
 			return event.getAsBoolean();
 		} finally {
-			hidden.forEach(widget -> widget.visible = true);
+			hidden.forEach(widget -> widget.setVisible(true));
 		}
 	}
 
@@ -511,9 +519,13 @@ public final class SettingsScreen extends Screen {
 		private int contentHeight;
 		/** The scrollbar's left edge, or -1 while the whole tab fits. */
 		private int barX = -1;
+		private final Component title;
 
 		SettingsTab(String key) {
-			super(Component.translatable(key));
+			//? if <26.4 {
+			/*super(Component.translatable(key));
+			*///?}
+			this.title = Component.translatable(key);
 		}
 
 		void toggle(String key, BooleanSupplier get, Consumer<Boolean> set) {
@@ -622,7 +634,7 @@ public final class SettingsScreen extends Screen {
 				note = Component.translatable("diorama.settings.addons.minimap_hidden_any");
 			}
 			this.addonNote.setMessage(note.copy().withStyle(net.minecraft.ChatFormatting.GRAY));
-			this.addonNote.visible = HudHides.minimapHidden();
+			this.addonNote.setVisible(HudHides.minimapHidden());
 		}
 
 		@Override
@@ -681,7 +693,7 @@ public final class SettingsScreen extends Screen {
 				AbstractWidget widget = this.wide.get(i);
 				if (this.headings.contains(widget)) {
 					// The addon line takes no room while it isn't shown.
-					if (!widget.visible) {
+					if (!widget.isVisible()) {
 						continue;
 					}
 					y += HEADING_GAP;
@@ -731,9 +743,12 @@ public final class SettingsScreen extends Screen {
 		private final Button back;
 		private final Button next;
 		private @Nullable ScreenRectangle area;
+		private final Component title = Component.translatable("diorama.settings.addons");
 
 		AddonsTab(List<Addons.Listed> addons) {
-			super(Component.translatable("diorama.settings.addons"));
+			//? if <26.4 {
+			/*super(Component.translatable("diorama.settings.addons"));
+			*///?}
 			net.minecraft.client.gui.Font font = SettingsScreen.this.font;
 			this.about = new MultiLineTextWidget(Component.translatable("diorama.settings.addons.about").withStyle(net.minecraft.ChatFormatting.GRAY), font);
 			this.about.setMaxWidth(CONTENT);
@@ -827,16 +842,16 @@ public final class SettingsScreen extends Screen {
 				boolean shown = slot >= 0 && slot < perPage;
 				Checkbox tick = this.ticks.get(i);
 				StringWidget state = this.states.get(i);
-				tick.visible = shown;
-				state.visible = shown;
+				tick.setVisible(shown);
+				state.setVisible(shown);
 				int rowY = y + Math.max(0, Math.min(perPage - 1, slot)) * row;
 				tick.setPosition(left, rowY);
 				// Under the name, where the checkbox's label starts: 4 past the box, which is as high as the checkbox.
 				state.setPosition(left + tickHeight + 4, rowY + tickHeight + GAP);
 				state.setWidth(Math.min(content - tickHeight - 4, SettingsScreen.this.font.width(state.getMessage())));
 			}
-			this.back.visible = pages > 1;
-			this.next.visible = pages > 1;
+			this.back.setVisible(pages > 1);
+			this.next.setVisible(pages > 1);
 			this.back.active = page > 0;
 			this.next.active = page < pages - 1;
 			this.back.setPosition(left, y + perPage * row);
@@ -968,8 +983,8 @@ public final class SettingsScreen extends Screen {
 
 	//? if >=1.21 {
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-		super.extractBackground(graphics, mouseX, mouseY, a);
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
 	//?} else {
 	/*// A 1.20.1 screen draws its own background, from its render method below.
 	private void drawBackground(GuiGraphics graphics) {
@@ -990,15 +1005,15 @@ public final class SettingsScreen extends Screen {
 		// The settings side, as vanilla draws a list in a world.
 		//? if >=1.21.6 {
 		graphics.nextStratum();
-		graphics.blit(RenderPipelines.GUI_TEXTURED, LIST_BACKGROUND, 0, TAB_BAR_HEIGHT, 0, 0, this.side, this.listBottom() - TAB_BAR_HEIGHT, 32, 32);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, Screen.INWORLD_FOOTER_SEPARATOR, 0, this.listBottom(), 0, 0, this.side, 2, 32, 2);
+		graphics.blit(GuiPipeline.TEXTURED, LIST_BACKGROUND, 0, TAB_BAR_HEIGHT, 0, 0, this.side, this.listBottom() - TAB_BAR_HEIGHT, 32, 32);
+		graphics.blit(GuiPipeline.TEXTURED, ScreenArt.INWORLD_FOOTER_SEPARATOR, 0, this.listBottom(), 0, 0, this.side, 2, 32, 2);
 		//?} else if >=1.21.2 {
 		/*graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, LIST_BACKGROUND, 0, TAB_BAR_HEIGHT, 0, 0, this.side, this.listBottom() - TAB_BAR_HEIGHT, 32, 32);
-		graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, Screen.INWORLD_FOOTER_SEPARATOR, 0, this.listBottom(), 0, 0, this.side, 2, 32, 2);
+		graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, ScreenArt.INWORLD_FOOTER_SEPARATOR, 0, this.listBottom(), 0, 0, this.side, 2, 32, 2);
 		*///?} else if >=1.21 {
 		/*com.mojang.blaze3d.systems.RenderSystem.enableBlend();
 		graphics.blit(LIST_BACKGROUND, 0, TAB_BAR_HEIGHT, 0, 0, this.side, this.listBottom() - TAB_BAR_HEIGHT, 32, 32);
-		graphics.blit(Screen.INWORLD_FOOTER_SEPARATOR, 0, this.listBottom(), 0, 0, this.side, 2, 32, 2);
+		graphics.blit(ScreenArt.INWORLD_FOOTER_SEPARATOR, 0, this.listBottom(), 0, 0, this.side, 2, 32, 2);
 		com.mojang.blaze3d.systems.RenderSystem.disableBlend();
 		*///?} else {
 		/*// 1.20.1 has neither texture. Each is a flat colour per row, the same as ScreenArt fills.
@@ -1009,23 +1024,32 @@ public final class SettingsScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		// Before 1.21.6 this draws the background too, so the tab bar goes after it.
 		//? if <1.21 {
 		/*this.drawBackground(graphics);
 		*///?}
-		super.extractRenderState(graphics, mouseX, mouseY, a);
+		super.extractRenderState(graphics);
 		ScreenRectangle area = this.tabArea;
 		if (area != null) {
 			// The tab, cut off at its area. Away from the area the pointer is over none of it, so a
 			// widget scrolled out of sight shows no highlight or tooltip.
-			boolean over = inside(area, mouseX, mouseY);
-			int x = over ? mouseX : -1;
-			int y = over ? mouseY : -1;
+			boolean over = inside(area, graphics.mouseX(), graphics.mouseY());
 			graphics.enableScissor(area.left(), area.top(), area.right(), area.bottom());
+			//? if >=26.4 {
+			Runnable widgets = () -> this.tabWidgets.forEach(widget -> widget.extractRenderState(graphics));
+			if (over) {
+				widgets.run();
+			} else {
+				graphics.extractWithoutMouse(widgets);
+			}
+			//?} else {
+			/*int x = over ? mouseX : -1;
+			int y = over ? mouseY : -1;
 			for (AbstractWidget widget : this.tabWidgets) {
 				widget.extractRenderState(graphics, x, y, a);
 			}
+			*///?}
 			graphics.disableScissor();
 			if (this.tabManager.getCurrentTab() instanceof SettingsTab tab && tab.barX >= 0) {
 				int handle = tab.handle();
@@ -1035,7 +1059,7 @@ public final class SettingsScreen extends Screen {
 		}
 		if (this.tabBar != null) {
 			graphics.enableScissor(0, 0, this.side, TAB_BAR_HEIGHT);
-			this.tabBar.extractRenderState(graphics, mouseX, mouseY, a);
+			this.tabBar.extractRenderState(graphics);
 			graphics.disableScissor();
 		}
 	}

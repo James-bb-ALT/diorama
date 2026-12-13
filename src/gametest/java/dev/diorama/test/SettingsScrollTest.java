@@ -228,7 +228,7 @@ final class SettingsScrollTest {
 		// The scrollbar is 6 wide, 4 right of the settings, and the settings stop short of it.
 		int right = screen.maxScroll() > 0 ? area.right() - 10 : area.right();
 		for (AbstractWidget a : widgets) {
-			if (!a.visible) {
+			if (!a.isVisible()) {
 				continue;
 			}
 			if (a.getX() < area.left() || a.getRight() > right) {
@@ -241,12 +241,12 @@ final class SettingsScrollTest {
 				return "the checkbox " + a.getMessage().getString() + " is " + a.getHeight() + " high, its label on more than two lines";
 			}
 			for (AbstractWidget b : widgets) {
-				if (a != b && b.visible && a.getX() < b.getRight() && b.getX() < a.getRight() && a.getY() < b.getBottom() && b.getY() < a.getBottom()) {
+				if (a != b && b.isVisible() && a.getX() < b.getRight() && b.getX() < a.getRight() && a.getY() < b.getBottom() && b.getY() < a.getBottom()) {
 					return a.getMessage().getString() + " overlaps " + b.getMessage().getString();
 				}
 			}
 		}
-		if (screen.maxScroll() == 0 && widgets.stream().anyMatch(w -> w.visible && w.getBottom() > area.bottom())) {
+		if (screen.maxScroll() == 0 && widgets.stream().anyMatch(w -> w.isVisible() && w.getBottom() > area.bottom())) {
 			return "a setting is cut off at the bottom of a tab that doesn't scroll";
 		}
 		return null;

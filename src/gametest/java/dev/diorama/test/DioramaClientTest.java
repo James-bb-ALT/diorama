@@ -388,6 +388,11 @@ public class DioramaClientTest implements FabricClientGameTest {
 			if (tests.contains("saved-chunks")) {
 				savedChunksGround = SavedChunksTest.run(context, world);
 			}
+			//? if >=26.4 {
+			if (tests.contains("upgraded-chunk")) {
+				UpgradedChunkTest.run(world);
+			}
+			//?}
 			if (tests.contains("redraw")) {
 				RedrawTest.run(context, world);
 			}
@@ -698,7 +703,8 @@ public class DioramaClientTest implements FabricClientGameTest {
 	/**
 	 * Two worlds behind one server address, like a network's lobby and survival servers, or a
 	 * server whose map was reset: each keeps its own map and waypoints, and going back to the
-	 * first finds them again, even after its spawn moved.
+	 * first finds them again, even after its spawn moved. From 26.4, which can't tell them apart,
+	 * they share the address's map.
 	 */
 	private static void multiplayer(ClientGameTestContext context) {
 		String address = WorldKey.key("server", "localhost:" + SERVER_PORT);
@@ -712,7 +718,16 @@ public class DioramaClientTest implements FabricClientGameTest {
 				throw new AssertionError(e);
 			}
 		});
+		//? if >=26.4 {
+		// From 26.4 the server sends nothing that tells its worlds apart (the hashed seed did), so
+		// without a level ID the worlds at one address share one map.
 		String first = playOnServer(context, "diorama-first", "first", null, "Camp First", List.of(), List.of(), null, null);
+		String second = playOnServer(context, "diorama-second", "second", null, "Camp Second", List.of("Camp First"), List.of(), true, null);
+		if (!first.equals(address + "-world") || !first.equals(second)) {
+			throw new AssertionError("Two worlds on one server address, which 26.4 can't tell apart, didn't share the address's one map folder: " + first + " then " + second);
+		}
+		//?} else {
+		/*String first = playOnServer(context, "diorama-first", "first", null, "Camp First", List.of(), List.of(), null, null);
 		String second = playOnServer(context, "diorama-second", "second", null, "Camp Second", List.of(), List.of("Camp First"), false, null);
 		String again = playOnServer(context, "diorama-first", "first-again", "setworldspawn 40 90 40", null, List.of("Camp First"), List.of("Camp Second"), true, null);
 		if (first.equals(second)) {
@@ -721,6 +736,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 		if (!first.equals(again)) {
 			throw new AssertionError("Coming back to a world opened another folder: " + first + " then " + again);
 		}
+		*///?}
 	}
 
 	/**
@@ -1066,7 +1082,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 			context.setScreen(MapScreen::new);
 			context.waitTicks(4);
 			context.runOnClient(mc -> {
-				if (((MapScreen) mc.gui.screen()).dimensionButton().visible) {
+				if (((MapScreen) mc.gui.screen()).dimensionButton().isVisible()) {
 					throw new AssertionError("The dimension button shows with only one dimension mapped");
 				}
 			});
@@ -1105,7 +1121,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 				if (map.pins().stream().noneMatch(p -> p.waypoint().name.equals("Nether Hub")) || map.pins().stream().anyMatch(p -> p.waypoint().name.equals("Overworld Home"))) {
 					throw new AssertionError("The map of the Nether should have the Nether's waypoints and no others");
 				}
-				if (map.exportButton().visible || !map.blips().isEmpty()) {
+				if (map.exportButton().isVisible() || !map.blips().isEmpty()) {
 					throw new AssertionError("Export and the radar belong to the player's own dimension");
 				}
 			});
@@ -1182,7 +1198,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 				if (MapViewport.showsAnything(map.otherMap(), map.view())) {
 					throw new AssertionError("A new map of the Nether shows the old one's tiles");
 				}
-				if (!map.dimensionButton().visible) {
+				if (!map.dimensionButton().isVisible()) {
 					throw new AssertionError("A dimension's empty new map took the dimension button away");
 				}
 				dev.diorama.Maps.get().use(nether, dev.diorama.Maps.MAIN);
@@ -1685,7 +1701,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 			com.mojang.realmsclient.dto.RealmsServer realm = new com.mojang.realmsclient.dto.RealmsServer();
 			realm.id = id;
 			realm.name = "Diorama Realm";
-			connect.connect(realm, new net.minecraft.client.multiplayer.resolver.ServerAddress(host, SERVER_PORT));
+			connect.connect(realm, net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(host + ":" + SERVER_PORT));
 		});
 		context.waitFor(mc -> MapSession.get() != null && mc.player != null && MapSession.get().map().chunkCount() > 150, 2400);
 		server.runCommand("time set noon");
@@ -1810,7 +1826,8 @@ public class DioramaClientTest implements FabricClientGameTest {
 			});
 		}
 		String seeded = playOnServer(context, "diorama-shared", "id-late", null, "Old Camp", List.of(), List.of(), null, LOBBY_ID);
-		if (!seeded.startsWith(address + "-world-")) {
+		// 26.4 sends no seed, so its world folder has none in its name.
+		if (!seeded.startsWith(address + "-world-") && !seeded.equals(address + "-world")) {
 			throw new AssertionError("A level ID after the map opened moved it out of the seed's folder: " + seeded);
 		}
 		// The ID came, so this time the map waits for it, still with no channel declared.
@@ -4482,14 +4499,14 @@ public class DioramaClientTest implements FabricClientGameTest {
 		clickAtGui(context, row[0], row[1] + 60);
 		context.runOnClient(mc -> {
 			//? if >=1.21.9 {
-			mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_RETURN, 0, 0));
+			mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_RETURN, 0, 0, false));
 			//?} else {
 			/*mc.gui.screen().keyPressed(InputConstants.KEY_RETURN, 0, 0);
 			*///?}
 		});
 		context.waitTicks(2);
 		boolean disarmed = context.computeOnClient(mc ->
-			!buttonLabelled(mc.gui.screen(), "Click again to delete").visible && buttonLabelled(mc.gui.screen(), "Delete").visible);
+			!buttonLabelled(mc.gui.screen(), "Click again to delete").isVisible() && buttonLabelled(mc.gui.screen(), "Delete").isVisible());
 		if (!disarmed || !context.computeOnClient(mc -> WaypointStore.get().all().contains(longName))) {
 			throw new AssertionError("Clicking elsewhere didn't put Delete back, or something else deleted the waypoint");
 		}
@@ -4830,7 +4847,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 		// Esc closes the menu, not the map.
 		rightClickMap(context, -12, 0);
 		//? if >=1.21.9 {
-		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_ESCAPE, 0, 0)));
+		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_ESCAPE, 0, 0, false)));
 		//?} else {
 		/*context.runOnClient(mc -> mc.gui.screen().keyPressed(InputConstants.KEY_ESCAPE, 0, 0));
 		*///?}
@@ -4854,7 +4871,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 
 		// C changes the view under the menu, so it closes the menu.
 		//? if >=1.21.9 {
-		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_C, 0, 0)));
+		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_C, 0, 0, false)));
 		//?} else {
 		/*context.runOnClient(mc -> mc.gui.screen().keyPressed(InputConstants.KEY_C, 0, 0));
 		*///?}
@@ -6189,7 +6206,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 	static List<String> visibleButtons(Minecraft mc) {
 		List<String> out = new java.util.ArrayList<>();
 		for (var child : mc.gui.screen().children()) {
-			if (child instanceof net.minecraft.client.gui.components.Button button && button.visible) {
+			if (child instanceof net.minecraft.client.gui.components.Button button && button.isVisible()) {
 				out.add(button.getMessage().getString());
 			}
 		}
@@ -6442,7 +6459,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 	/** The command a line's click-to-run link carries, or null. */
 	static @Nullable String linkIn(net.minecraft.network.chat.Component line) {
 		String[] command = new String[1];
-		line.visit((style, text) -> {
+		line.visitUnbounded((style, text) -> {
 			//? if >=1.21.5 {
 			if (style.getClickEvent() instanceof net.minecraft.network.chat.ClickEvent.RunCommand run) {
 				command[0] = run.command();
@@ -7570,7 +7587,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 		}
 		if (env == null || env.isBlank()) {
 			//? if >=1.21.4 && fabric {
-			return Set.of("tour", "radar", "radar-sneaking", "radar-categories", "go-to-coordinates", "face-waypoint", "teleport-off", "xaero-icons", "model-faces", "cem-faces", "waypoints", "waypoint-sort", "waypoint-search", "folder-list", "folder-editor", "folder-many", "waypoint-select", "icons", "portal-pins", "portal-roof", "portal-unlit", "portals-world", "waypoint-visibility", "xaero-import", "unnumbered-states", "failing-model", "failing-shape", "vanilla-table", "fog-of-war", "fog-mask", "fog-hud-layers", "settings", "overlays", "screens", "enlarge", "minimap-position", "boss-bars", "minimap-frames", "game-time", "day-night", "day-night-toggle", "light-flicker", "map-mouse-keys", "image-export", "tile-filter", "saved-chunks", "biome-edge", "facing", "packed-chunks", "redraw", "spectate", "dimensions", "saved-map", "recreated-world", "tall-world", "sub-maps", "backups", "map-dimensions", "multiplayer", "server-addresses", "share-settings", "shared-map", "unsent-chunks", "game-time-server", "spectate-server", "server-id", "tracked-players", "realms");
+			return Set.of("tour", "radar", "radar-sneaking", "radar-categories", "go-to-coordinates", "face-waypoint", "teleport-off", "xaero-icons", "model-faces", "cem-faces", "waypoints", "waypoint-sort", "waypoint-search", "folder-list", "folder-editor", "folder-many", "waypoint-select", "icons", "portal-pins", "portal-roof", "portal-unlit", "portals-world", "waypoint-visibility", "xaero-import", "unnumbered-states", "failing-model", "failing-shape", "vanilla-table", "fog-of-war", "fog-mask", "fog-hud-layers", "settings", "overlays", "screens", "enlarge", "minimap-position", "boss-bars", "minimap-frames", "game-time", "day-night", "day-night-toggle", "light-flicker", "map-mouse-keys", "image-export", "tile-filter", "saved-chunks", "upgraded-chunk", "biome-edge", "facing", "packed-chunks", "redraw", "spectate", "dimensions", "saved-map", "recreated-world", "tall-world", "sub-maps", "backups", "map-dimensions", "multiplayer", "server-addresses", "share-settings", "shared-map", "unsent-chunks", "game-time-server", "spectate-server", "server-id", "tracked-players", "realms");
 			//?} else {
 			/*// On NeoForge and before 1.21.4 the tests run on src/gameshim, which can't start a dedicated server.
 			return Set.of("tour", "radar", "radar-sneaking", "radar-categories", "go-to-coordinates", "face-waypoint", "teleport-off", "xaero-icons", "model-faces", "cem-faces", "waypoints", "waypoint-sort", "waypoint-search", "folder-list", "folder-editor", "folder-many", "waypoint-select", "icons", "portal-pins", "portal-roof", "portal-unlit", "portals-world", "waypoint-visibility", "xaero-import", "unnumbered-states", "failing-model", "failing-shape", "vanilla-table", "fog-of-war", "fog-mask", "fog-hud-layers", "settings", "overlays", "screens", "enlarge", "minimap-position", "boss-bars", "minimap-frames", "game-time", "day-night", "day-night-toggle", "light-flicker", "map-mouse-keys", "image-export", "tile-filter", "saved-chunks", "biome-edge", "facing", "packed-chunks", "redraw", "spectate", "dimensions", "saved-map", "recreated-world", "tall-world", "sub-maps", "backups", "map-dimensions");

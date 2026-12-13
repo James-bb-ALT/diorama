@@ -358,7 +358,7 @@ final class ImageExportTest {
 		context.getInput().setCursorPos(0, 0);
 		settle(context);
 		BufferedImage map = read(context.takeScreenshot("image-export-05-cave-map"));
-		if (!context.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).exportButton().visible)) {
+		if (!context.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).exportButton().isVisible())) {
 			throw new AssertionError("The cave view has no Export button");
 		}
 		int[] middle = context.computeOnClient(mc -> {

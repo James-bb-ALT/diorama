@@ -79,13 +79,13 @@ public final class WaypointIconScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-		super.extractRenderState(graphics, mouseX, mouseY, a);
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+		super.extractRenderState(graphics);
 		int left = this.left();
 		int top = this.top();
 		graphics.centeredText(this.font, this.title, this.width / 2, top - 14, 0xFFFFFFFF);
 		ScreenArt.list(graphics, left - 2, top - 2, left + this.columns() * CELL + 2, top + this.rows() * CELL + 2);
-		int hovered = this.cellAt(mouseX, mouseY);
+		int hovered = this.cellAt(graphics.mouseX(), graphics.mouseY());
 		for (int i = 0; i < this.icons.size(); i++) {
 			int x = left + (i % this.columns()) * CELL;
 			int y = top + (i / this.columns()) * CELL;
@@ -99,7 +99,7 @@ public final class WaypointIconScreen extends Screen {
 			Pins.badge(graphics, this.sample, x + CELL / 2.0F, y + CELL / 2.0F, Pins.LARGE);
 		}
 		if (hovered >= 0) {
-			graphics.setTooltipForNextFrame(this.font, name(this.icons.get(hovered)), mouseX, mouseY);
+			graphics.setTooltipForNextFrame(this.font, name(this.icons.get(hovered)), graphics.mouseX(), graphics.mouseY());
 		}
 	}
 

@@ -83,7 +83,14 @@ public final class SavedBiomes {
 		if (!this.server.isRunning() || this.server.getLevel(this.level.dimension()) != this.serverLevel) {
 			return null;
 		}
-		int cellX = (pos.getX() - 2) >> 2;
+		//? if >=26.4 {
+		// From 26.4 the save keeps a biome for each block, already fuzzed.
+		if (this.sections(pos.getX() >> 4, pos.getZ() >> 4) == null) {
+			return null;
+		}
+		return this.block(pos.getX(), pos.getY(), pos.getZ());
+		//?} else {
+		/*int cellX = (pos.getX() - 2) >> 2;
 		int cellY = (pos.getY() - 2) >> 2;
 		int cellZ = (pos.getZ() - 2) >> 2;
 		// Ask for every chunk at once, not one a frame.
@@ -102,9 +109,24 @@ public final class SavedBiomes {
 			}
 		}
 		return this.level.getBiomeManager().withDifferentSource((x, y, z) -> Objects.requireNonNull(this.cell(x, y, z))).getBiome(pos);
+		*///?}
 	}
 
-	/** The biome of a 4-block cell as saved, y kept inside the world like the game's own chunk lookup; null where the save has none. */
+	//? if >=26.4 {
+	/** The biome of a block as saved, y kept inside the world like the game's own chunk lookup; null where the save has none. */
+	private @Nullable Holder<Biome> block(int x, int y, int z) {
+		Read entry = this.chunks.get(ChunkSnapshot.key(x >> 4, z >> 4));
+		PalettedContainerRO<Holder<Biome>>[] sections = entry == null ? null : entry.sections;
+		if (sections == null || sections.length == 0) {
+			return null;
+		}
+		int minY = this.level.getMinSectionY() << 4;
+		int clamped = Math.clamp(y, minY, minY + (sections.length << 4) - 1);
+		PalettedContainerRO<Holder<Biome>> section = sections[(clamped >> 4) - this.level.getMinSectionY()];
+		return section == null ? null : section.get(x & 15, clamped & 15, z & 15);
+	}
+	//?} else {
+	/*// The biome of a 4-block cell as saved, y kept inside the world like the game's own chunk lookup; null where the save has none.
 	private @Nullable Holder<Biome> cell(int quartX, int quartY, int quartZ) {
 		Read entry = this.chunks.get(ChunkSnapshot.key(quartX >> 2, quartZ >> 2));
 		PalettedContainerRO<Holder<Biome>>[] sections = entry == null ? null : entry.sections;
@@ -116,6 +138,7 @@ public final class SavedBiomes {
 		PalettedContainerRO<Holder<Biome>> section = sections[(y >> 2) - this.level.getMinSectionY()];
 		return section == null ? null : section.get(quartX & 3, y & 3, quartZ & 3);
 	}
+	*///?}
 
 	/** A chunk's biomes, or null while they aren't known; asks the save for them then. */
 	private @Nullable PalettedContainerRO<Holder<Biome>> @Nullable [] sections(int chunkX, int chunkZ) {

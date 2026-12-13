@@ -220,15 +220,15 @@ public final class DrawMode {
 	private void showWidgets() {
 		boolean canShare = ServerDrawings.canShare();
 		for (Button button : this.toolButtons) {
-			button.visible = this.active;
+			button.setVisible(this.active);
 		}
 		for (AbstractWidget widget : new AbstractWidget[] {this.colourButton, this.undoButton, this.doneButton}) {
 			if (widget != null) {
-				widget.visible = this.active;
+				widget.setVisible(this.active);
 			}
 		}
 		if (this.shareButton != null) {
-			this.shareButton.visible = this.active && canShare;
+			this.shareButton.setVisible(this.active && canShare);
 			this.shareButton.active = canShare;
 			this.shareTooltip();
 		}
@@ -241,7 +241,7 @@ public final class DrawMode {
 			this.doneButton.setY(undoY);
 		}
 		if (this.noteBox != null) {
-			this.noteBox.visible = this.active && this.notePoint != null;
+			this.noteBox.setVisible(this.active && this.notePoint != null);
 		}
 	}
 
@@ -309,7 +309,7 @@ public final class DrawMode {
 		this.erasedNow = null;
 		if (this.noteBox != null) {
 			this.noteBox.setValue("");
-			this.noteBox.visible = false;
+			this.noteBox.setVisible(false);
 			if (this.notePoint != null) {
 				// Keys go back to the map.
 				this.focus.accept(null);
@@ -337,7 +337,7 @@ public final class DrawMode {
 			}
 		}
 		for (AbstractWidget widget : new AbstractWidget[] {this.colourButton, this.shareButton, this.undoButton, this.doneButton, this.noteBox}) {
-			if (widget != null && widget.visible && on(widget, x, y)) {
+			if (widget != null && widget.isVisible() && on(widget, x, y)) {
 				return true;
 			}
 		}
@@ -509,7 +509,7 @@ public final class DrawMode {
 			int screenWidth = Minecraft.getInstance().getWindow().getGuiScaledWidth();
 			this.noteBox.setX((int) Math.max(2, Math.min(screenWidth - this.noteBox.getWidth() - 2, Math.round(x - this.noteBox.getWidth() / 2.0))));
 			this.noteBox.setY((int) Math.round(y - BUTTON / 2.0));
-			this.noteBox.visible = true;
+			this.noteBox.setVisible(true);
 			this.focus.accept(this.noteBox);
 			return true;
 		}
@@ -716,7 +716,7 @@ public final class DrawMode {
 		if (this.shareButton != null && this.shareButton.active != ServerDrawings.canShare()) {
 			this.showWidgets();
 		}
-		if (this.shareButton != null && this.shareButton.visible) {
+		if (this.shareButton != null && this.shareButton.isVisible()) {
 			boolean on = ServerDrawings.shareNew();
 			icon(graphics, SHARE_ICON, this.shareButton.getX(), this.shareButton.getY(), on ? 0xFFFFFFFF : 0xFFA0A0A0);
 			if (on) {

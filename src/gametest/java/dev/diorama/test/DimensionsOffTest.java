@@ -266,7 +266,7 @@ final class DimensionsOffTest {
 		return context.computeOnClient(mc -> {
 			StringBuilder seen = new StringBuilder();
 			for (GuiEventListener child : mc.gui.screen().children()) {
-				if (child instanceof AbstractWidget widget && widget.visible) {
+				if (child instanceof AbstractWidget widget && widget.isVisible()) {
 					if (widget.getMessage().getString().equals(label)) {
 						return widget;
 					}

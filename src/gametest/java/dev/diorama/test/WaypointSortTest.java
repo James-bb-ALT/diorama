@@ -222,7 +222,7 @@ final class WaypointSortTest {
 		DioramaClientTest.clickAt(context, context.computeOnClient(mc -> {
 			int[] row = ((WaypointListScreen) mc.gui.screen()).rowCentre(waypoint);
 			for (var child : mc.gui.screen().children()) {
-				if (child instanceof Button button && button.visible && button.getMessage().getString().equals(label) && row != null && Math.abs(button.getY() + 10 - row[1]) <= 4) {
+				if (child instanceof Button button && button.isVisible() && button.getMessage().getString().equals(label) && row != null && Math.abs(button.getY() + 10 - row[1]) <= 4) {
 					return button;
 				}
 			}
@@ -248,7 +248,7 @@ final class WaypointSortTest {
 		List<String> found = context.computeOnClient(mc -> {
 			List<AbstractWidget> shown = new ArrayList<>();
 			for (var child : mc.gui.screen().children()) {
-				if (child instanceof AbstractWidget widget && widget.visible) {
+				if (child instanceof AbstractWidget widget && widget.isVisible()) {
 					shown.add(widget);
 				}
 			}

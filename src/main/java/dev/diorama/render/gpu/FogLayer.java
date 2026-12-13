@@ -110,11 +110,16 @@ public final class FogLayer implements AutoCloseable {
 				/*GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(modelView, new Vector4f(1, 1, 1, 1), new Vector3f(), new Matrix4f(), 0);
 				*///?}
 				StateTexture into = (StateTexture) this.target;
-				//? if >=26.3 {
+				//? if >=26.4 {
+				// From 26.4 a pass names its attachments' formats, and pipelines compile for them.
 				try (RenderPass pass = device.createCommandEncoder().createRenderPass(
+					() -> "diorama fog layer", net.minecraft.client.renderer.RenderPassLayouts.COLOR_ONLY, into.view(), Optional.of(new Vector4f(0, 0, 0, 0)))) {
+					pass.setPipeline(RenderSystem.getCompiledPipeline(DioramaPipelines.FOG_LAYER, pass.activeSubpass()));
+				//?} else if >=26.3 {
+				/*try (RenderPass pass = device.createCommandEncoder().createRenderPass(
 					() -> "diorama fog layer", into.view(), Optional.of(new Vector4f(0, 0, 0, 0)), null, OptionalDouble.empty())) {
 					pass.setPipeline(RenderSystem.getCompiledPipeline(DioramaPipelines.FOG_LAYER));
-				//?} else if >=26.2 {
+				*///?} else if >=26.2 {
 				/*try (RenderPass pass = device.createCommandEncoder().createRenderPass(
 					com.mojang.renderpearl.api.commands.RenderPassDescriptor.create(() -> "diorama fog layer")
 						.withColorAttachment(into.view(), Optional.of(new Vector4f(0, 0, 0, 0)))
