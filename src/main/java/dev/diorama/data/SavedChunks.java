@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -133,36 +134,56 @@ public final class SavedChunks implements ChunkSave {
 		return new SavedChunks(level, serverLevel, folder, withLight);
 	}
 
-	/** Stops reading; reads in progress return nothing. */
+	/** Stops reading; reads in progress throw {@link ChunkSave.Late}. */
 	@Override
 	public void close() {
 		this.closed = true;
 	}
 
 	/**
-	 * Waits for the server's storage thread. A server shutting down drops the reads still queued
-	 * without answering them, so this keeps checking whether to give up.
+	 * Waits for the server's storage thread, or throws {@link ChunkSave.Late} once the map has
+	 * stopped reading or the server has stopped: the tile it was for is drawn another time, rather
+	 * than without the chunk. A server shutting down drops the reads still queued without answering
+	 * them, or with C2ME cancels them (#546), so this keeps checking whether to give up. The map only
+	 * stops its fill on the client tick after the world is left, when the server has already gone.
 	 */
 	private <T> @Nullable T await(CompletableFuture<T> future) {
 		return this.await(future, -1);
 	}
 
-	/** The same, giving up after {@code nanos} as well, unless that's negative. */
+	/** The same, giving up after {@code nanos} as well, unless that's negative, and returning null then. */
 	private <T> @Nullable T await(CompletableFuture<T> future, long nanos) {
 		long start = System.nanoTime();
-		while (!this.closed && (nanos < 0 || System.nanoTime() - start < nanos)) {
+		while (nanos < 0 || System.nanoTime() - start < nanos) {
+			this.lateIfGone();
 			try {
 				return future.get(100, TimeUnit.MILLISECONDS);
 			} catch (TimeoutException e) {
 				// Keep waiting.
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
-				return null;
+				throw new ChunkSave.Late("interrupted");
+			} catch (CancellationException e) {
+				throw new ChunkSave.Late("the server cancelled the read");
 			} catch (ExecutionException e) {
+				this.lateIfGone();
+				if (e.getCause() instanceof CancellationException) {
+					throw new ChunkSave.Late("the server cancelled the read");
+				}
 				throw new CompletionException(e.getCause());
 			}
 		}
 		return null;
+	}
+
+	/** Throws {@link ChunkSave.Late} if the map stopped reading or the server behind the save stopped. */
+	private void lateIfGone() {
+		if (this.closed) {
+			throw new ChunkSave.Late("the map stopped reading the save");
+		}
+		if (!this.isOpen()) {
+			throw new ChunkSave.Late("the server stopped");
+		}
 	}
 
 	@Override
@@ -240,6 +261,8 @@ public final class SavedChunks implements ChunkSave {
 			if (Diorama.DEBUG) {
 				Diorama.LOGGER.info("Saved chunks: the server's chunks were in its files after {} ms", (System.nanoTime() - start) / 100_000 / 10.0);
 			}
+		} catch (ChunkSave.Late e) {
+			// Leaving the world: the listing that follows isn't drawn from.
 		} catch (RuntimeException e) {
 			Diorama.LOGGER.warn("Couldn't have the server save its loaded chunks", e);
 		}
@@ -311,6 +334,8 @@ public final class SavedChunks implements ChunkSave {
 		);
 		try {
 			this.await(this.chunkMap.chunkScanner().scanChunk(pos, fields));
+		} catch (ChunkSave.Late e) {
+			throw e;
 		} catch (RuntimeException e) {
 			Diorama.LOGGER.warn("Couldn't scan saved chunk {}", pos, e);
 			return null;
@@ -380,6 +405,8 @@ public final class SavedChunks implements ChunkSave {
 				return null;
 			}
 			return this.tags.read(chunkX, chunkZ, ((ChunkMapInvoker) this.chunkMap).diorama$upgrade(tag));
+		} catch (ChunkSave.Late e) {
+			throw e;
 		} catch (RuntimeException e) {
 			Diorama.LOGGER.warn("Couldn't read saved chunk {}", pos, e);
 			return null;

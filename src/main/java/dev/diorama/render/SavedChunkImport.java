@@ -578,7 +578,7 @@ public final class SavedChunkImport {
 		boolean leaving = false;
 		RuntimeException failure = null;
 		while (running > 0 || !leaving && !plan.order.isEmpty()) {
-			leaving |= this.stopped() || !folder.equals(this.map.importFolder()) || plan.onlyRemembered != this.onlyRemembered || plan.facing != Projection.facing();
+			leaving |= this.stopped() || !this.save.isOpen() || !folder.equals(this.map.importFolder()) || plan.onlyRemembered != this.onlyRemembered || plan.facing != Projection.facing();
 			while (!leaving && running < this.workersNow() && !this.save.serverBehind()
 				&& this.map.unwrittenTiles() < MAX_UNWRITTEN && !memoryTight()) {
 				TileKey viewTile = this.nextViewTile(inProgress);
@@ -793,7 +793,13 @@ public final class SavedChunkImport {
 			}
 			int cx = (regionX << 5) | (i & 31);
 			int cz = (regionZ << 5) | (i >> 5);
-			ChunkTags.Summary summary = this.save.summary(cx, cz);
+			ChunkTags.Summary summary;
+			try {
+				summary = this.save.summary(cx, cz);
+			} catch (ChunkSave.Late e) {
+				// The world is being left: planned again, if it's ever opened again.
+				return null;
+			}
 			if (this.stopped()) {
 				// That read may have been cut short, which says nothing about the chunk.
 				return null;
