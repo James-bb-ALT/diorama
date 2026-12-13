@@ -703,7 +703,8 @@ public class DioramaClientTest implements FabricClientGameTest {
 	/**
 	 * Two worlds behind one server address, like a network's lobby and survival servers, or a
 	 * server whose map was reset: each keeps its own map and waypoints, and going back to the
-	 * first finds them again, even after its spawn moved.
+	 * first finds them again, even after its spawn moved. From 26.4, which can't tell them apart,
+	 * they share the address's map.
 	 */
 	private static void multiplayer(ClientGameTestContext context) {
 		String address = WorldKey.key("server", "localhost:" + SERVER_PORT);
@@ -717,7 +718,16 @@ public class DioramaClientTest implements FabricClientGameTest {
 				throw new AssertionError(e);
 			}
 		});
+		//? if >=26.4 {
+		// From 26.4 the server sends nothing that tells its worlds apart (the hashed seed did), so
+		// without a level ID the worlds at one address share one map.
 		String first = playOnServer(context, "diorama-first", "first", null, "Camp First", List.of(), List.of(), null, null);
+		String second = playOnServer(context, "diorama-second", "second", null, "Camp Second", List.of("Camp First"), List.of(), true, null);
+		if (!first.equals(address + "-world") || !first.equals(second)) {
+			throw new AssertionError("Two worlds on one server address, which 26.4 can't tell apart, didn't share the address's one map folder: " + first + " then " + second);
+		}
+		//?} else {
+		/*String first = playOnServer(context, "diorama-first", "first", null, "Camp First", List.of(), List.of(), null, null);
 		String second = playOnServer(context, "diorama-second", "second", null, "Camp Second", List.of(), List.of("Camp First"), false, null);
 		String again = playOnServer(context, "diorama-first", "first-again", "setworldspawn 40 90 40", null, List.of("Camp First"), List.of("Camp Second"), true, null);
 		if (first.equals(second)) {
@@ -726,6 +736,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 		if (!first.equals(again)) {
 			throw new AssertionError("Coming back to a world opened another folder: " + first + " then " + again);
 		}
+		*///?}
 	}
 
 	/**
@@ -1815,7 +1826,8 @@ public class DioramaClientTest implements FabricClientGameTest {
 			});
 		}
 		String seeded = playOnServer(context, "diorama-shared", "id-late", null, "Old Camp", List.of(), List.of(), null, LOBBY_ID);
-		if (!seeded.startsWith(address + "-world-")) {
+		// 26.4 sends no seed, so its world folder has none in its name.
+		if (!seeded.startsWith(address + "-world-") && !seeded.equals(address + "-world")) {
 			throw new AssertionError("A level ID after the map opened moved it out of the seed's folder: " + seeded);
 		}
 		// The ID came, so this time the map waits for it, still with no channel declared.
