@@ -1,0 +1,4 @@
+# C2ME (Concurrent Chunk Management Engine), which replaces the server's chunk storage: it cancels
+# reads still queued when the server stops, where vanilla leaves them unanswered (#546).
+# One line per jar: <node> <url>.
+1.21.1 https://cdn.modrinth.com/data/VSNURh3q/versions/KxcgERSN/c2me-fabric-mc1.21.1-0.4.0-alpha.0.30.jar
