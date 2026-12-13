@@ -21,28 +21,36 @@
 #moj_import <diorama:bake.glsl>
 *///?}
 
-// One instance per block face: the cell, the face (low four bits of w) and its flags.
+// One vertex per unique sky corner in SKY_PASS; one instance per block face in SHADOW / scene passes.
+#ifdef SKY_PASS
+LOC(0) in ivec4 SkyCorner;
+#else
 LOC(0) in vec4 Corner;
 LOC(1) in ivec4 Cell;
 #ifndef SHADOW
 LOC(2) in vec4 Color;
 LOC(3) in vec4 Occlusion;
 LOC(4) in vec4 FaceLight;
-// Where the face's four corners are in the sky texture, a slot each, or -1 for none.
-LOC(5) in int SkyIndex;
+// Packed indices of the face's four corners (nw, ne, sw, se) in the sky texture (20 bits each:
+// c0 + low 12 bits of c2 in x, c1 + low 12 bits of c3 in y, high 8 bits of c2/c3 in Box.xy top bytes),
+// or x == 0xFFFFFFFFu when sky occlusion isn't used.
+LOC(5) in uvec2 SkyCorners;
 // The piece of the cell the face covers, in 128ths: x0, y0, z0 a byte each in x, x1, y1, z1 in y.
 // The whole cell for a cube; part of a box of a smaller block, as ShapeFaces packs it.
+// Top bytes of x and y carry the high 8 bits of sky corner indices c2 and c3.
 LOC(6) in ivec2 Box;
-// Under a roof, the biome fog at the cube face's corners: sRGB bytes, red lowest.
-LOC(7) in ivec4 Haze;
+// Under a roof, the biome fog at the cube face's four corners, packed as four 24-bit RGB888 values
+// across three uints (zero quantization loss).
+LOC(7) in uvec3 Haze;
 #else
 LOC(2) in ivec2 Box;
+#endif
 #endif
 
 const int FLAG_UNKNOWN = 1;
 const int FLAG_WATER = 256;
 const int SKY_WIDTH = 2048;
-const int SKY_HEIGHT = 1024;
+const int SKY_HEIGHT = 512;
 
 #ifdef SKY_PASS
 LOC(0) flat out float cornerSky;
@@ -71,10 +79,10 @@ LOC(4) flat out vec4 faceLight;
 LOC(5) flat out ivec2 faceInfo;
 LOC(6) flat out vec4 faceSky;
 LOC(7) flat out ivec3 faceCell;
-LOC(8) flat out ivec4 faceHaze;
+LOC(8) flat out uvec3 faceHaze;
 
 float sky_slot(int slot) {
-    return texelFetch(Sky, ivec2(slot % SKY_WIDTH, slot / SKY_WIDTH), 0).r;
+    return texelFetch(Sky, ivec2(slot & (SKY_WIDTH - 1), slot >> 11), 0).r;
 }
 #endif
 
@@ -101,37 +109,27 @@ vec3 corner_position(int face, vec3 base, vec2 c, vec3 lo, vec3 hi) {
 }
 
 void main() {
+#ifdef SKY_PASS
+    // One point per unique block corner, into its slot of the sky texture: adjacent faces share
+    // corners, so deduplicating them on the CPU cuts sky_at() ray marches by ~2.6x.
+    int slot = VERTEX_INDEX;
+    gl_Position = vec4((float(slot & (SKY_WIDTH - 1)) + 0.5) / float(SKY_WIDTH) * 2.0 - 1.0, (float(slot >> 11) + 0.5) / float(SKY_HEIGHT) * 2.0 - 1.0, 0.0, 1.0);
+    gl_PointSize = 1.0;
+    cornerSky = sky_at(vec3(SkyCorner.xyz));
+#else
     vec2 c = Corner.xy;
     int face = Cell.w & 15;
     int flags = Cell.w >> 4;
     vec3 base = vec3(Cell.xyz);
     vec3 lo;
     vec3 hi;
-#ifdef SKY_PASS
-    // Sky occlusion is read at the cube's corners, as the tracer does for a smaller block too.
-    lo = vec3(0.0);
-    hi = vec3(1.0);
-#else
     box_bounds(Box, lo, hi);
-#endif
     vec3 p = corner_position(face, base, c, lo, hi);
 #ifdef SHADOW
     float su = dot(p, SunU.xyz) + SunU.w;
     float sv = dot(p, SunV.xyz) + SunV.w;
     float d = (dot(p, SunDir.xyz) - SunScale.z) / (SunScale.w - SunScale.z);
     gl_Position = vec4(su * SunScale.x - 1.0, sv * SunScale.y - 1.0, bake_ndc_depth(d), 1.0);
-#elif defined(SKY_PASS)
-    // One point per face corner, into its slot of the sky texture: the corner's sky occlusion,
-    // worked out once, which the face then blends between its corners like the tracer.
-    int slot = SkyIndex * 4 + VERTEX_INDEX;
-    gl_Position = vec4((float(slot % SKY_WIDTH) + 0.5) / float(SKY_WIDTH) * 2.0 - 1.0, (float(slot / SKY_WIDTH) + 0.5) / float(SKY_HEIGHT) * 2.0 - 1.0, 0.0, 1.0);
-    gl_PointSize = 1.0;
-    cornerSky = 1.0;
-    if (face <= 1 && (flags & FLAG_UNKNOWN) == 0) {
-        // The tracer reads water's light over the top of the cell it entered.
-        vec3 corner = (flags & FLAG_WATER) != 0 && face == 1 ? base + vec3(c.x, 1.0, 1.0) : p;
-        cornerSky = sky_at(corner);
-    }
 #else
     float v = p.z * Camera.x - p.y * Camera.y + Camera.z;
     float t = -(p.y * Camera.x + p.z * Camera.y) + Camera.w;
@@ -150,10 +148,13 @@ void main() {
     faceCell = Cell.xyz;
     faceHaze = Haze;
     faceSky = vec4(1.0);
-    if (SkyIndex >= 0) {
-        int slot = SkyIndex * 4;
-        // Slots follow the quad's vertex order (nw, ne, se, sw); faces blend nw, ne, sw, se.
-        faceSky = vec4(sky_slot(slot), sky_slot(slot + 1), sky_slot(slot + 3), sky_slot(slot + 2));
+    if (SkyCorners.x != 0xFFFFFFFFu) {
+        int c0 = int(SkyCorners.x & 0xFFFFFu);
+        int c1 = int(SkyCorners.y & 0xFFFFFu);
+        int c2 = int((SkyCorners.x >> 20u) | ((uint(Box.x) >> 24u) << 12u));
+        int c3 = int((SkyCorners.y >> 20u) | ((uint(Box.y) >> 24u) << 12u));
+        faceSky = vec4(sky_slot(c0), sky_slot(c1), sky_slot(c2), sky_slot(c3));
     }
+#endif
 #endif
 }

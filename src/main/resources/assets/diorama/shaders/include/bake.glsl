@@ -3,7 +3,7 @@
 layout(std140) uniform DioramaBake {
     // sin and cos of the camera pitch; v - minV = z * sin - y * cos + Camera.z; depth t = -(y * sin + z * cos) + Camera.w
     vec4 Camera;
-    // Nearest and farthest camera depth in the tile, in blocks.
+    // Nearest and farthest camera depth in the tile, in blocks; z: 1 when Tint has faces; w: 1 when Water has faces.
     vec4 DepthRange;
     // Toward the sun, normalised; w is the longest shadow in blocks.
     vec4 SunDir;
@@ -35,7 +35,8 @@ layout(std140) uniform DioramaBake {
     vec4 SkyRays[13];
     // Under a roof: where the biome's fog starts, how fast it thickens, the most of it, and the block light glow.
     vec4 Lid;
-    // Under a roof: the fog's light, and the most light a biome's fog colour may have before it.
+    // Under a roof: the fog's light, the most light a biome's fog colour may have before it;
+    // z: 1 when ShadowMap has casters; w: 1 when any face has FLAG_UNKNOWN.
     vec4 HazeLight;
 };
 
@@ -51,39 +52,41 @@ const uint SECTION_UNKNOWN = 0xFFFFFFFEu;
 const uint SECTION_EMPTY = 0xFFFFFFFFu;
 
 uint voxel(int i) {
-    return texelFetch(Voxels, ivec2(i % VOXEL_WIDTH, i / VOXEL_WIDTH), 0).r;
-}
-
-// 1 if the block is solid, 0 if not, -1 in a chunk the map has no data for. With cubesOnly a
-// smaller block counts as open.
-int solid_at(ivec3 c, bool cubesOnly) {
-    ivec3 s = (c >> 4) - VoxelOrigin.xyz;
-    if (any(lessThan(s, ivec3(0))) || any(greaterThanEqual(s, VoxelSize.xyz))) {
-        return 0;
-    }
-    uint entry = voxel((s.y * VoxelSize.z + s.z) * VoxelSize.x + s.x);
-    if (entry == SECTION_EMPTY) {
-        return 0;
-    }
-    if (entry == SECTION_UNKNOWN) {
-        return -1;
-    }
-    int i = ((c.y & 15) << 8) | ((c.z & 15) << 4) | (c.x & 15);
-    int words = int(entry & 0x7FFFFFFFu);
-    uint bit = (voxel(words + (i >> 5)) >> uint(i & 31)) & 1u;
-    if (bit != 0u && cubesOnly && (entry & 0x80000000u) != 0u) {
-        bit &= ~(voxel(words + 128 + (i >> 5)) >> uint(i & 31)) & 1u;
-    }
-    return int(bit);
+    return texelFetch(Voxels, ivec2(i & (VOXEL_WIDTH - 1), i >> 12), 0).r;
 }
 
 // TileBaker.blocked: walks from o along d for up to dist blocks; true if a solid block is in the
 // way. A smaller block counts as a cube, or with cubesOnly as open.
+// Caches both the current 16x16x16 section entry and the current 32-block solid word across steps
+// so rays through empty sky or across horizontal rows avoid redundant Voxels texelFetch calls.
 bool blocked(vec3 o, vec3 d, float dist, int steps, bool cubesOnly) {
     ivec3 c = ivec3(floor(o));
     int top = VoxelOrigin.w;
-    if (c.y < top && solid_at(c, cubesOnly) == 1) {
-        return true;
+    ivec3 cachedSec = ivec3(-999999);
+    uint cachedEntry = SECTION_EMPTY;
+    int cachedWordIdx = -1;
+    uint cachedWord = 0u;
+    if (c.y < top) {
+        ivec3 s = (c >> 4) - VoxelOrigin.xyz;
+        cachedSec = s;
+        if (any(lessThan(s, ivec3(0))) || any(greaterThanEqual(s, VoxelSize.xyz))) {
+            cachedEntry = SECTION_EMPTY;
+        } else {
+            cachedEntry = voxel((s.y * VoxelSize.z + s.z) * VoxelSize.x + s.x);
+        }
+        if (cachedEntry < SECTION_UNKNOWN) {
+            int idx = ((c.y & 15) << 8) | ((c.z & 15) << 4) | (c.x & 15);
+            int words = int(cachedEntry & 0x7FFFFFFFu);
+            cachedWordIdx = words + (idx >> 5);
+            cachedWord = voxel(cachedWordIdx);
+            uint bit = (cachedWord >> uint(idx & 31)) & 1u;
+            if (bit != 0u && cubesOnly && (cachedEntry & 0x80000000u) != 0u) {
+                bit &= ~(voxel(cachedWordIdx + 128) >> uint(idx & 31)) & 1u;
+            }
+            if (bit != 0u) {
+                return true;
+            }
+        }
     }
     ivec3 st = ivec3(d.x > 0.0 ? 1 : -1, d.y > 0.0 ? 1 : -1, d.z > 0.0 ? 1 : -1);
     vec3 tDelta = vec3(d.x == 0.0 ? 1e30 : abs(1.0 / d.x), d.y == 0.0 ? 1e30 : abs(1.0 / d.y), d.z == 0.0 ? 1e30 : abs(1.0 / d.z));
@@ -109,11 +112,57 @@ bool blocked(vec3 o, vec3 d, float dist, int steps, bool cubesOnly) {
         if (c.y >= top) {
             return false;
         }
-        int s = solid_at(c, cubesOnly);
-        if (s < 0) {
+        ivec3 s = (c >> 4) - VoxelOrigin.xyz;
+        if (s != cachedSec) {
+            cachedSec = s;
+            if (any(lessThan(s, ivec3(0))) || any(greaterThanEqual(s, VoxelSize.xyz))) {
+                cachedEntry = SECTION_EMPTY;
+            } else {
+                cachedEntry = voxel((s.y * VoxelSize.z + s.z) * VoxelSize.x + s.x);
+            }
+        }
+        if (cachedEntry == SECTION_EMPTY) {
+            // Jump directly to the exit boundary of this empty 16x16x16 section instead of
+            // stepping block-by-block through empty air.
+            int remX = st.x > 0 ? (15 - (c.x & 15)) : (c.x & 15);
+            int remY = st.y > 0 ? (15 - (c.y & 15)) : (c.y & 15);
+            int remZ = st.z > 0 ? (15 - (c.z & 15)) : (c.z & 15);
+            vec3 exitT = tMax + vec3(float(remX), float(remY), float(remZ)) * tDelta;
+            float tSkip = min(exitT.x, min(exitT.y, exitT.z));
+            if (tSkip > dist) {
+                return false;
+            }
+            ivec3 secMin = c & ~15;
+            vec3 pExit = o + d * tSkip;
+            c = clamp(ivec3(floor(pExit)), secMin, secMin + 15);
+            if (exitT.x <= exitT.y && exitT.x <= exitT.z) {
+                c.x = secMin.x + (st.x > 0 ? 15 : 0);
+            } else if (exitT.y <= exitT.z) {
+                c.y = secMin.y + (st.y > 0 ? 15 : 0);
+            } else {
+                c.z = secMin.z + (st.z > 0 ? 15 : 0);
+            }
+            tMax = vec3(
+                d.x == 0.0 ? 1e30 : (d.x > 0.0 ? float(c.x) + 1.0 - o.x : o.x - float(c.x)) * tDelta.x,
+                d.y == 0.0 ? 1e30 : (d.y > 0.0 ? float(c.y) + 1.0 - o.y : o.y - float(c.y)) * tDelta.y,
+                d.z == 0.0 ? 1e30 : (d.z > 0.0 ? float(c.z) + 1.0 - o.z : o.z - float(c.z)) * tDelta.z
+            );
+            continue;
+        }
+        if (cachedEntry == SECTION_UNKNOWN) {
             return false;
         }
-        if (s == 1) {
+        int idx = ((c.y & 15) << 8) | ((c.z & 15) << 4) | (c.x & 15);
+        int wordIdx = int(cachedEntry & 0x7FFFFFFFu) + (idx >> 5);
+        if (wordIdx != cachedWordIdx) {
+            cachedWordIdx = wordIdx;
+            cachedWord = voxel(wordIdx);
+        }
+        uint bit = (cachedWord >> uint(idx & 31)) & 1u;
+        if (bit != 0u && cubesOnly && (cachedEntry & 0x80000000u) != 0u) {
+            bit &= ~(voxel(wordIdx + 128) >> uint(idx & 31)) & 1u;
+        }
+        if (bit != 0u) {
             return true;
         }
     }

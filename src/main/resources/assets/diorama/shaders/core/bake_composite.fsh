@@ -52,6 +52,15 @@ vec3 mix_water(vec3 under, vec4 water, float depth) {
     return under * (1.0 - a) + w * light * a;
 }
 
+// Average reversed window depth of a pixel when all four samples are known (no FLAG_UNKNOWN faces).
+float pixel_window_all_known(ivec2 pixel) {
+    ivec2 p2 = pixel * 2;
+    return (texelFetch(SceneDepth, p2, 0).r
+        + texelFetch(SceneDepth, p2 + ivec2(1, 0), 0).r
+        + texelFetch(SceneDepth, p2 + ivec2(0, 1), 0).r
+        + texelFetch(SceneDepth, p2 + ivec2(1, 1), 0).r) * 0.25;
+}
+
 // The average camera depth of a pixel's known samples, or -1 when none are known. Pixels are
 // counted from the scene's one-pixel border, so the tile's own run from 1 to 512.
 float pixel_depth(ivec2 pixel) {
@@ -65,26 +74,6 @@ float pixel_depth(ivec2 pixel) {
         }
     }
     return known == 0 ? -1.0 : sum / float(known);
-}
-
-// Blocks of water in front of what each sample hit, averaged over the pixel's known samples
-// (0 for a sample with none), as TileBaker.mixWater counts them.
-float pixel_water(ivec2 pixel) {
-    float sum = 0.0;
-    int known = 0;
-    for (int i = 0; i < 4; i++) {
-        ivec2 s = pixel * 2 + ivec2(i & 1, i >> 1);
-        if (texelFetch(SceneColor, s, 0).a > 0.5) {
-            float window = texelFetch(SceneDepth, s, 0).r;
-            float waterWindow = texelFetch(WaterDepth, s, 0).r;
-            if (waterWindow > 0.0 && waterWindow >= window) {
-                bool nothing = texelFetch(SceneAux, s, 0).b > 0.5;
-                sum += nothing || window <= 0.0 ? 64.0 : max(0.0, bake_depth(window) - bake_depth(waterWindow));
-            }
-            known++;
-        }
-    }
-    return known == 0 ? 0.0 : sum / float(known);
 }
 
 bool nearer(float neighbour, float here) {
@@ -102,45 +91,55 @@ void main() {
     fragColor = vec4(0.0);
     fragInfo = vec4(0.0);
     ivec2 pixel = ivec2(gl_FragCoord.xy) + ivec2(1);
-    fragInfo = vec4(texelFetch(SceneAux, pixel * 2, 0).r, 0.0, 0.0, 0.0);
+    bool hasTint = DepthRange.z > 0.5;
+    bool hasWater = DepthRange.w > 0.5;
+    bool hasUnknown = HazeLight.w > 0.5;
     vec3 sum = vec3(0.0);
     float lightSum = 0.0;
+    float windowSum = 0.0;
+    float waterSum = 0.0;
     int known = 0;
     for (int i = 0; i < 4; i++) {
         ivec2 s = pixel * 2 + ivec2(i & 1, i >> 1);
         vec4 scene = texelFetch(SceneColor, s, 0);
-        if (scene.a < 0.5) {
+        if (hasUnknown && scene.a < 0.5) {
             continue;
         }
         vec4 aux = texelFetch(SceneAux, s, 0);
+        if (i == 0) {
+            fragInfo.r = aux.r;
+        }
         // A floor: the ray met nothing before the view's limit.
         bool nothing = aux.b > 0.5;
         float window = texelFetch(SceneDepth, s, 0).r;
+        windowSum += window;
         vec3 c = scene.rgb;
-        if (!nothing) {
+        if (hasTint && !nothing) {
             vec4 tint = texelFetch(Tint, s, 0);
             if (tint.a < 1.0) {
                 // The tracer lights the plants and glass it passed by the surface's own light.
-                float light = luminance(c) / max(0.05, aux.g);
+                float light = luminance(c) / max(0.05, aux.g * 2.0);
                 c = c * tint.a + tint.rgb * light;
             }
         }
-        float waterWindow = texelFetch(WaterDepth, s, 0).r;
-        // Reversed depth: water in front of what was hit has the larger value.
-        if (waterWindow > 0.0 && waterWindow >= window) {
-            float surface = bake_depth(waterWindow);
-            float depth;
-            if (nothing || window <= 0.0) {
-                // Water over nothing at all: the tracer gives it 64 blocks over black.
-                c = vec3(0.0);
-                depth = 64.0;
-            } else {
-                depth = max(0.0, bake_depth(window) - surface);
-            }
-            // A waterlogged block's face level with the water's: the ray meets the block right
-            // where it comes into the cell, so the tracer leaves it dry.
-            if (nothing || window <= 0.0 || depth >= 0.02) {
-                c = mix_water(c, texelFetch(WaterColor, s, 0), depth);
+        if (hasWater) {
+            float waterWindow = texelFetch(WaterDepth, s, 0).r;
+            // Reversed depth: water in front of what was hit has the larger value.
+            if (waterWindow > 0.0 && waterWindow >= window) {
+                float depth;
+                if (nothing || window <= 0.0) {
+                    // Water over nothing at all: the tracer gives it 64 blocks over black.
+                    c = vec3(0.0);
+                    depth = 64.0;
+                } else {
+                    depth = max(0.0, bake_depth(window) - bake_depth(waterWindow));
+                }
+                waterSum += depth;
+                // A waterlogged block's face level with the water's: the ray meets the block right
+                // where it comes into the cell, so the tracer leaves it dry.
+                if (nothing || window <= 0.0 || depth >= 0.02) {
+                    c = mix_water(c, texelFetch(WaterColor, s, 0), depth);
+                }
             }
         }
         sum += c;
@@ -151,19 +150,34 @@ void main() {
         fragColor = vec4(0.0);
         return;
     }
-    fragInfo.g = lightSum / float(known);
-    vec3 c = sum / float(known);
+    float invKnown = 1.0 / float(known);
+    fragInfo.g = lightSum * invKnown;
+    vec3 c = sum * invKnown;
     float saturation = Grade.x;
     float exposure = Grade.y;
     float l = luminance(c);
     c = (vec3(l) + (c - vec3(l)) * saturation) * exposure;
     vec3 srgb = to_srgb(c);
     if (Grade.z > 0.0) {
-        float here = pixel_depth(pixel);
-        if (nearer(pixel_depth(pixel + ivec2(-1, 0)), here) || nearer(pixel_depth(pixel + ivec2(1, 0)), here)
-            || nearer(pixel_depth(pixel + ivec2(0, -1)), here) || nearer(pixel_depth(pixel + ivec2(0, 1)), here)) {
-            srgb *= 1.0 - Grade.z * exp(-pixel_water(pixel) / OUTLINE_WATER_FADE);
+        bool outlined;
+        if (!hasUnknown) {
+            // Reversed linear depth: nearer neighbour has larger window value.
+            float hereWin = windowSum * 0.25;
+            float thresh = Shadow.z / (DepthRange.y - DepthRange.x);
+            outlined = pixel_window_all_known(pixel + ivec2(-1, 0)) - hereWin > thresh
+                || pixel_window_all_known(pixel + ivec2(1, 0)) - hereWin > thresh
+                || pixel_window_all_known(pixel + ivec2(0, -1)) - hereWin > thresh
+                || pixel_window_all_known(pixel + ivec2(0, 1)) - hereWin > thresh;
+        } else {
+            float here = bake_depth(windowSum * invKnown);
+            outlined = nearer(pixel_depth(pixel + ivec2(-1, 0)), here)
+                || nearer(pixel_depth(pixel + ivec2(1, 0)), here)
+                || nearer(pixel_depth(pixel + ivec2(0, -1)), here)
+                || nearer(pixel_depth(pixel + ivec2(0, 1)), here);
+        }
+        if (outlined) {
+            srgb *= 1.0 - Grade.z * exp(-(waterSum * invKnown) / OUTLINE_WATER_FADE);
         }
     }
-    fragColor = vec4(srgb, floor(float(known) * 255.0 / 4.0) / 255.0);
+    fragColor = vec4(srgb, hasUnknown ? floor(float(known) * 255.0 / 4.0) / 255.0 : 1.0);
 }

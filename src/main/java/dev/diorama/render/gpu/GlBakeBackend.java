@@ -2,6 +2,7 @@ package dev.diorama.render.gpu;
 
 import static dev.diorama.render.gpu.GpuTileBaker.FACE_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.CASTER_BYTES;
+import static dev.diorama.render.gpu.GpuTileBaker.SKY_CORNER_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.SCENE;
 import static dev.diorama.render.gpu.GpuTileBaker.SHADOW_SIZE;
 import static dev.diorama.render.gpu.GpuTileBaker.SKY_HEIGHT;
@@ -38,7 +39,7 @@ import org.lwjgl.system.MemoryStack;
  * after. Pixels come back through pixel buffers with a fence, picked up by {@link #poll}.
  */
 final class GlBakeBackend implements BakeBackend {
-	private static final String[] ATTRIBUTES = {"Corner", "Cell", "Color", "Occlusion", "FaceLight", "SkyIndex", "Box", "Haze"};
+	private static final String[] ATTRIBUTES = {"Corner", "Cell", "Color", "Occlusion", "FaceLight", "SkyCorners", "Box", "Haze"};
 	/** Well clear of the binding points vanilla uses. */
 	private static final int UBO_BINDING = 30;
 	/** Texture units 0..5; vanilla's copy covers units 0..11. */
@@ -74,11 +75,13 @@ final class GlBakeBackend implements BakeBackend {
 	private int outputFbo;
 	private int faceVao;
 	private int casterVao;
+	private int skyVao;
 	private int emptyVao;
 	private int cornerVbo;
 	private int indexBuffer;
 	private int faceVbo;
 	private int casterVbo;
+	private int skyVbo;
 	private int ubo;
 	private boolean timestamps;
 	private @Nullable String device;
@@ -127,23 +130,18 @@ final class GlBakeBackend implements BakeBackend {
 			glBufferData(GL_ARRAY_BUFFER, job.casters, GL_STREAM_DRAW);
 			GlState.forgetBuffers();
 
-			int skyFaces = job.opaqueCount + job.waterCount;
-			if (job.voxels != null && skyFaces > 0) {
+			if (job.voxels != null && job.skyCornerCount > 0 && job.skyCorners != null) {
 				this.bindTextures(this.voxels);
 				Saved.plainPixelStore();
 				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VOXEL_WIDTH, job.voxelRows, GL_RED_INTEGER, GL_UNSIGNED_INT, job.voxels);
+				glBindBuffer(GL_ARRAY_BUFFER, this.skyVbo);
+				glBufferData(GL_ARRAY_BUFFER, job.skyCorners, GL_STREAM_DRAW);
+				GlState.forgetBuffers();
 				this.target(this.skyFbo, SKY_WIDTH, SKY_HEIGHT);
 				GlState.depthTest(false);
 				GlState.useProgram(this.skyProgram);
-				GlState.bindVertexArray(this.faceVao);
-				if (job.opaqueCount > 0) {
-					this.pointFaces(0);
-					glDrawArraysInstanced(GL_POINTS, 0, 4, job.opaqueCount);
-				}
-				if (job.waterCount > 0) {
-					this.pointFaces(job.opaqueCount + job.tintedCount);
-					glDrawArraysInstanced(GL_POINTS, 0, 4, job.waterCount);
-				}
+				GlState.bindVertexArray(this.skyVao);
+				glDrawArrays(GL_POINTS, 0, job.skyCornerCount);
 			}
 
 			this.target(this.shadowFbo, SHADOW_SIZE, SHADOW_SIZE);
@@ -335,9 +333,9 @@ final class GlBakeBackend implements BakeBackend {
 		glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 8);
 		glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 12);
 		glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 16);
-		glVertexAttribIPointer(5, 1, GL_INT, FACE_BYTES, offset + 20);
-		glVertexAttribIPointer(6, 2, GL_INT, FACE_BYTES, offset + 24);
-		glVertexAttribIPointer(7, 4, GL_INT, FACE_BYTES, offset + 32);
+		glVertexAttribIPointer(5, 2, GL_UNSIGNED_INT, FACE_BYTES, offset + 20);
+		glVertexAttribIPointer(6, 2, GL_INT, FACE_BYTES, offset + 28);
+		glVertexAttribIPointer(7, 3, GL_UNSIGNED_INT, FACE_BYTES, offset + 36);
 	}
 
 	private void target(int fbo, int width, int height) {
@@ -432,7 +430,7 @@ final class GlBakeBackend implements BakeBackend {
 		int size = Projection.TILE_PIXELS;
 		this.shadowTexture = texture(GL_DEPTH_COMPONENT32F, SHADOW_SIZE, SHADOW_SIZE, GL_DEPTH_COMPONENT, GL_FLOAT);
 		this.sceneColor = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
-		this.sceneAux = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
+		this.sceneAux = texture(GL_RGBA8, SCENE, SCENE, GL_RGBA, GL_UNSIGNED_BYTE);
 		this.sceneDepth = texture(GL_DEPTH_COMPONENT32F, SCENE, SCENE, GL_DEPTH_COMPONENT, GL_FLOAT);
 		this.tint = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
 		this.waterColor = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
@@ -452,6 +450,7 @@ final class GlBakeBackend implements BakeBackend {
 		this.ubo = glGenBuffers();
 		this.faceVbo = glGenBuffers();
 		this.casterVbo = glGenBuffers();
+		this.skyVbo = glGenBuffers();
 		this.cornerVbo = glGenBuffers();
 		glBindBuffer(GL_ARRAY_BUFFER, this.cornerVbo);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -481,6 +480,12 @@ final class GlBakeBackend implements BakeBackend {
 		glEnableVertexAttribArray(6);
 		divisor(6, 1);
 		glVertexAttribIPointer(6, 2, GL_INT, CASTER_BYTES, 8);
+		this.skyVao = glGenVertexArrays();
+		GlState.bindVertexArray(this.skyVao);
+		glBindBuffer(GL_ARRAY_BUFFER, this.skyVbo);
+		glEnableVertexAttribArray(0);
+		glVertexAttribIPointer(0, 4, GL_SHORT, SKY_CORNER_BYTES, 0);
+		divisor(0, 0);
 		this.emptyVao = glGenVertexArrays();
 		GlState.forgetBuffers();
 		int error = glGetError();
@@ -595,6 +600,7 @@ final class GlBakeBackend implements BakeBackend {
 		for (int a = 0; a < ATTRIBUTES.length; a++) {
 			glBindAttribLocation(program, a, ATTRIBUTES[a]);
 		}
+		glBindAttribLocation(program, 0, "SkyCorner");
 		for (Map.Entry<String, Integer> output : outputs.entrySet()) {
 			glBindFragDataLocation(program, output.getValue(), output.getKey());
 		}
