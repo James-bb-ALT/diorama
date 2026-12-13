@@ -59,7 +59,10 @@ public interface ChunkSave {
 	/** Lets go of every chunk kept. */
 	void clear();
 
-	/** Stops reading; reads in progress return nothing. */
+	/**
+	 * Stops reading; reads in progress, and any after, throw {@link Late}. A save can throw it sooner,
+	 * once the world it belongs to is left: the map only closes it on the next client tick.
+	 */
 	void close();
 
 	/** Whether the game's server is falling behind, so it needs the disk and the processor more than the map does. */

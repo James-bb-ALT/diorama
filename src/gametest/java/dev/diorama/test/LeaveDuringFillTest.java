@@ -18,7 +18,6 @@ import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.LoggerContext;
 import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.apache.logging.log4j.core.config.LoggerConfig;
-import org.apache.logging.log4j.core.config.Property;
 
 /**
  * Leaving a world while the map is filling in from its save ({@code leave-during-fill}): the world
@@ -43,8 +42,9 @@ final class LeaveDuringFillTest {
 	static void run(ClientGameTestContext context) {
 		AtomicInteger failedReads = new AtomicInteger();
 		// On the root's config, beside the log file: one of Diorama's own would take its lines out of the file.
+		// The constructor old log4j has too: 1.20.1 Forge's lacks the newer ones.
 		LoggerConfig root = ((LoggerContext) LogManager.getContext(false)).getConfiguration().getRootLogger();
-		AbstractAppender counter = new AbstractAppender("diorama-leave-during-fill", null, null, true, Property.EMPTY_ARRAY) {
+		AbstractAppender counter = new AbstractAppender("diorama-leave-during-fill", null, null, true) {
 			@Override
 			public void append(LogEvent event) {
 				String message = event.getMessage().getFormattedMessage();
@@ -129,10 +129,12 @@ final class LeaveDuringFillTest {
 
 	/**
 	 * Opens the world again and leaves it while a thread reads its save chunk after chunk, through the
-	 * rounds' ground and past it, until a read says the server's gone.
+	 * rounds' ground and past it. A read has to say the server's gone by itself, before the map would
+	 * close the save on its next tick.
 	 */
 	private static void leaveWhileReading(ClientGameTestContext context, TestWorldSave save) {
 		java.util.concurrent.atomic.AtomicReference<SavedChunks> chunks = new java.util.concurrent.atomic.AtomicReference<>();
+		java.util.concurrent.atomic.AtomicReference<Object> ended = new java.util.concurrent.atomic.AtomicReference<>();
 		AtomicInteger reads = new AtomicInteger();
 		Thread reader;
 		try (TestSingleplayerContext world = save.open()) {
@@ -146,24 +148,33 @@ final class LeaveDuringFillTest {
 							reads.incrementAndGet();
 						}
 					}
+					ended.set("read every chunk");
 				} catch (ChunkSave.Late e) {
 					// The server stopped: the read gave up without a word.
+					ended.set(e);
+				} catch (Throwable t) {
+					ended.set(t);
 				}
 			}, "diorama-test-save-reader");
 			reader.setDaemon(true);
 			reader.start();
 			context.waitFor(mc -> reads.get() > 200, 1200);
 		}
-		// What the fill does on the next tick; a read still waiting on a server that dropped it ends here.
-		chunks.get().close();
 		try {
-			reader.join(60_000);
+			reader.join(30_000);
 		} catch (InterruptedException e) {
 			throw new AssertionError(e);
+		} finally {
+			// What the fill does on the next tick.
+			chunks.get().close();
 		}
 		Diorama.LOGGER.info("Leave during fill: {} chunks read before the world was left", reads.get());
 		if (reader.isAlive()) {
-			throw new AssertionError("Reading the save didn't stop after the world was left");
+			throw new AssertionError("Reading the save didn't stop once the world was left");
+		}
+		if (!(ended.get() instanceof ChunkSave.Late)) {
+			throw new AssertionError("Reading the save ended with " + ended.get() + " rather than the server being gone",
+				ended.get() instanceof Throwable t ? t : null);
 		}
 	}
 
