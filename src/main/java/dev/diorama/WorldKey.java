@@ -346,15 +346,21 @@ public final class WorldKey {
 	}
 
 	//? if >=26.4 {
-	/** When a world's folder, or one of the dimension folders in it, last had something added. */
+	/**
+	 * When the map in a world's folder was last written: the newest of its folders down to the
+	 * tiles' own (dimension, then cave layer or zoom level), each of which changes when a tile is
+	 * saved into it.
+	 */
 	private static long lastWritten(Path folder) {
-		try (Stream<Path> dimensions = Files.list(folder)) {
-			long latest = Files.getLastModifiedTime(folder).toMillis();
-			for (Path dimension : (Iterable<Path>) dimensions::iterator) {
-				latest = Math.max(latest, Files.getLastModifiedTime(dimension).toMillis());
+		try (Stream<Path> folders = Files.walk(folder, 3)) {
+			long latest = Long.MIN_VALUE;
+			for (Path each : (Iterable<Path>) folders::iterator) {
+				if (Files.isDirectory(each)) {
+					latest = Math.max(latest, Files.getLastModifiedTime(each).toMillis());
+				}
 			}
 			return latest;
-		} catch (IOException e) {
+		} catch (IOException | java.io.UncheckedIOException e) {
 			return Long.MIN_VALUE;
 		}
 	}
