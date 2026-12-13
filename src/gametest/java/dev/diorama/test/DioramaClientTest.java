@@ -1066,7 +1066,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 			context.setScreen(MapScreen::new);
 			context.waitTicks(4);
 			context.runOnClient(mc -> {
-				if (((MapScreen) mc.gui.screen()).dimensionButton().visible) {
+				if (((MapScreen) mc.gui.screen()).dimensionButton().isVisible()) {
 					throw new AssertionError("The dimension button shows with only one dimension mapped");
 				}
 			});
@@ -1105,7 +1105,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 				if (map.pins().stream().noneMatch(p -> p.waypoint().name.equals("Nether Hub")) || map.pins().stream().anyMatch(p -> p.waypoint().name.equals("Overworld Home"))) {
 					throw new AssertionError("The map of the Nether should have the Nether's waypoints and no others");
 				}
-				if (map.exportButton().visible || !map.blips().isEmpty()) {
+				if (map.exportButton().isVisible() || !map.blips().isEmpty()) {
 					throw new AssertionError("Export and the radar belong to the player's own dimension");
 				}
 			});
@@ -1182,7 +1182,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 				if (MapViewport.showsAnything(map.otherMap(), map.view())) {
 					throw new AssertionError("A new map of the Nether shows the old one's tiles");
 				}
-				if (!map.dimensionButton().visible) {
+				if (!map.dimensionButton().isVisible()) {
 					throw new AssertionError("A dimension's empty new map took the dimension button away");
 				}
 				dev.diorama.Maps.get().use(nether, dev.diorama.Maps.MAIN);
@@ -1685,7 +1685,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 			com.mojang.realmsclient.dto.RealmsServer realm = new com.mojang.realmsclient.dto.RealmsServer();
 			realm.id = id;
 			realm.name = "Diorama Realm";
-			connect.connect(realm, new net.minecraft.client.multiplayer.resolver.ServerAddress(host, SERVER_PORT));
+			connect.connect(realm, net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(host + ":" + SERVER_PORT));
 		});
 		context.waitFor(mc -> MapSession.get() != null && mc.player != null && MapSession.get().map().chunkCount() > 150, 2400);
 		server.runCommand("time set noon");
@@ -4482,14 +4482,14 @@ public class DioramaClientTest implements FabricClientGameTest {
 		clickAtGui(context, row[0], row[1] + 60);
 		context.runOnClient(mc -> {
 			//? if >=1.21.9 {
-			mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_RETURN, 0, 0));
+			mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_RETURN, 0, 0, false));
 			//?} else {
 			/*mc.gui.screen().keyPressed(InputConstants.KEY_RETURN, 0, 0);
 			*///?}
 		});
 		context.waitTicks(2);
 		boolean disarmed = context.computeOnClient(mc ->
-			!buttonLabelled(mc.gui.screen(), "Click again to delete").visible && buttonLabelled(mc.gui.screen(), "Delete").visible);
+			!buttonLabelled(mc.gui.screen(), "Click again to delete").isVisible() && buttonLabelled(mc.gui.screen(), "Delete").isVisible());
 		if (!disarmed || !context.computeOnClient(mc -> WaypointStore.get().all().contains(longName))) {
 			throw new AssertionError("Clicking elsewhere didn't put Delete back, or something else deleted the waypoint");
 		}
@@ -4830,7 +4830,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 		// Esc closes the menu, not the map.
 		rightClickMap(context, -12, 0);
 		//? if >=1.21.9 {
-		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_ESCAPE, 0, 0)));
+		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_ESCAPE, 0, 0, false)));
 		//?} else {
 		/*context.runOnClient(mc -> mc.gui.screen().keyPressed(InputConstants.KEY_ESCAPE, 0, 0));
 		*///?}
@@ -4854,7 +4854,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 
 		// C changes the view under the menu, so it closes the menu.
 		//? if >=1.21.9 {
-		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_C, 0, 0)));
+		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_C, 0, 0, false)));
 		//?} else {
 		/*context.runOnClient(mc -> mc.gui.screen().keyPressed(InputConstants.KEY_C, 0, 0));
 		*///?}
@@ -6189,7 +6189,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 	static List<String> visibleButtons(Minecraft mc) {
 		List<String> out = new java.util.ArrayList<>();
 		for (var child : mc.gui.screen().children()) {
-			if (child instanceof net.minecraft.client.gui.components.Button button && button.visible) {
+			if (child instanceof net.minecraft.client.gui.components.Button button && button.isVisible()) {
 				out.add(button.getMessage().getString());
 			}
 		}
@@ -6442,7 +6442,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 	/** The command a line's click-to-run link carries, or null. */
 	static @Nullable String linkIn(net.minecraft.network.chat.Component line) {
 		String[] command = new String[1];
-		line.visit((style, text) -> {
+		line.visitUnbounded((style, text) -> {
 			//? if >=1.21.5 {
 			if (style.getClickEvent() instanceof net.minecraft.network.chat.ClickEvent.RunCommand run) {
 				command[0] = run.command();

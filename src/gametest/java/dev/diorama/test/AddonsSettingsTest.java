@@ -377,7 +377,7 @@ final class AddonsSettingsTest {
 			long stops = widgets.stream().filter(w -> w.getMessage().getString().equals(stopped)).count();
 			int rows = rows(mc);
 			Checkbox first = tick(mc, NAMES.get(GOOD));
-			if (goods != 1 || stops != rows - 1 || rows < 2 || first == null || !first.visible) {
+			if (goods != 1 || stops != rows - 1 || rows < 2 || first == null || !first.isVisible()) {
 				found.add(rows + " rows shown, " + goods + " say \"" + good + "\", " + stops + " say \"" + stopped + "\"");
 			}
 			return found;
@@ -476,7 +476,7 @@ final class AddonsSettingsTest {
 	private static void clickTick(ClientGameTestContext context, String name) {
 		double[] at = context.computeOnClient(mc -> {
 			Checkbox tick = tick(mc, name);
-			if (tick == null || !tick.visible) {
+			if (tick == null || !tick.isVisible()) {
 				throw new AssertionError("No checkbox to click for " + name);
 			}
 			double scale = mc.getWindow().getGuiScale();
@@ -512,7 +512,7 @@ final class AddonsSettingsTest {
 	private static List<AbstractWidget> visible(Minecraft mc) {
 		List<AbstractWidget> widgets = new ArrayList<>();
 		collect(mc.gui.screen(), widgets);
-		widgets.removeIf(widget -> !widget.visible);
+		widgets.removeIf(widget -> !widget.isVisible());
 		return widgets;
 	}
 

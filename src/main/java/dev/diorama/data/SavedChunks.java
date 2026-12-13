@@ -328,9 +328,9 @@ public final class SavedChunks implements ChunkSave {
 		ChunkPos pos = new ChunkPos(chunkX, chunkZ);
 		CollectFields fields = new CollectFields(
 			new FieldSelector(IntTag.TYPE, "DataVersion"),
-			new FieldSelector(StringTag.TYPE, "Status"),
+			new FieldSelector(StringTag.TYPE, ChunkTags.STATUS),
 			new FieldSelector(CompoundTag.TYPE, "Heightmaps"),
-			new FieldSelector(CompoundTag.TYPE, "below_zero_retrogen")
+			new FieldSelector(CompoundTag.TYPE, ChunkTags.RETROGEN)
 		);
 		try {
 			this.await(this.chunkMap.chunkScanner().scanChunk(pos, fields));

@@ -46,12 +46,12 @@ final class ViewScreen extends Screen {
 
 	//? if >=1.21 {
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractBackground(GuiGraphicsExtractor graphics) {
 	}
 	//?}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		this.lastGraphics = graphics;
 		graphics.fill(0, 0, this.width, this.height, 0xFF101418);
 		if (this.framed) {
@@ -65,7 +65,7 @@ final class ViewScreen extends Screen {
 			for (int i = 0; i < result.length; i++) {
 				Draw draw = this.draws.get(i);
 				Object g = graphics;
-				result[i] = draw.view().render(g, draw.place(), a);
+				result[i] = draw.view().render(g, draw.place(), graphics.partialTicks());
 			}
 		};
 		try {
@@ -73,7 +73,7 @@ final class ViewScreen extends Screen {
 			if (wrap == null) {
 				drawAll.run();
 			} else {
-				wrap.draw(graphics, a, drawAll);
+				wrap.draw(graphics, graphics.partialTicks(), drawAll);
 			}
 		} catch (RuntimeException e) {
 			this.thrown = e;

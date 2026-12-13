@@ -246,7 +246,7 @@ final class BackupsTest {
 					int first = Integer.MAX_VALUE;
 					int shown = 0;
 					for (var child : mc.gui.screen().children()) {
-						if (child instanceof Button button && button.visible && button.getY() > 48 && button.getY() < 48 + 26) {
+						if (child instanceof Button button && button.isVisible() && button.getY() > 48 && button.getY() < 48 + 26) {
 							first = Math.min(first, button.getX());
 							shown++;
 						}

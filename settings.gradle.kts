@@ -22,7 +22,7 @@ plugins {
 stonecutter {
 	create(rootProject) {
 		versions("1.20.1", "1.21.1", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.9", "1.21.11").buildscript("build.obfuscated.gradle.kts")
-		versions("26.1", "26.2", "26.3").buildscript("build.unobfuscated.gradle.kts")
+		versions("26.1", "26.2", "26.3", "26.4").buildscript("build.unobfuscated.gradle.kts")
 		version("1.21-neoforge", "1.21").buildscript("build.neoforge.gradle.kts")
 		version("1.21.1-neoforge", "1.21.1").buildscript("build.neoforge.gradle.kts")
 		version("1.21.3-neoforge", "1.21.3").buildscript("build.neoforge.gradle.kts")
@@ -35,7 +35,7 @@ stonecutter {
 		version("26.2-neoforge", "26.2").buildscript("build.neoforge.gradle.kts")
 		version("26.3-neoforge", "26.3").buildscript("build.neoforge.gradle.kts")
 		version("1.20.1-forge", "1.20.1").buildscript("build.forge.gradle.kts")
-		vcsVersion = "26.3"
+		vcsVersion = "26.4"
 	}
 }
 

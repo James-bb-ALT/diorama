@@ -312,7 +312,7 @@ final class FolderManyTest {
 
 	private static Button rowButton(Screen screen, String label) {
 		for (var child : screen.children()) {
-			if (child instanceof Button button && button.visible && button.getY() > 70 && button.getMessage().getString().equals(label)) {
+			if (child instanceof Button button && button.isVisible() && button.getY() > 70 && button.getMessage().getString().equals(label)) {
 				return button;
 			}
 		}

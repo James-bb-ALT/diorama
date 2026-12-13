@@ -335,7 +335,7 @@ public final class ExportScreen extends Screen {
 			// Nothing in the world is longer than "-30000000".
 			box.setMaxLength(9);
 			box.setResponder(text -> this.typed(field, text));
-			box.visible = !this.whole;
+			box.setVisible(!this.whole);
 			this.corners[i] = this.addRenderableWidget(box);
 		}
 		this.writeCorners();
@@ -426,12 +426,12 @@ public final class ExportScreen extends Screen {
 	// No blurred, dimmed world behind the map. On 1.20.1 a screen draws no background unless it asks for one.
 	//? if >=1.21 {
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractBackground(GuiGraphicsExtractor graphics) {
 	}
 	//?}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		MapSession session = MapSession.get();
 		if (session == null || !ServerRules.minimapAllowed() || (this.caves() ? !ServerRules.caveMapsAllowed() : session.map().savedMap() == null)) {
 			this.onClose();
@@ -494,7 +494,7 @@ public final class ExportScreen extends Screen {
 		graphics.fill(SIDEBAR - 1, 0, SIDEBAR, ph, EDGE);
 		graphics.fill(0, ph, this.width, this.height, PANEL);
 		graphics.fill(0, ph, this.width, ph + 1, EDGE);
-		this.drawTabs(graphics, mouseX, mouseY);
+		this.drawTabs(graphics, graphics.mouseX(), graphics.mouseY());
 		graphics.text(this.font, Component.translatable("diorama.export.detail"), 6, 34, MUTED, false);
 
 		int lod = box != null ? this.lod(box) : -1;
@@ -526,8 +526,8 @@ public final class ExportScreen extends Screen {
 				graphics.text(this.font, "X", 6, y + 15 + row * 18, MUTED, false);
 				graphics.text(this.font, "Z", 58, y + 15 + row * 18, MUTED, false);
 			}
-			if (mouseX >= 6 && mouseX < SIDEBAR - 6 && mouseY >= y - 1 && mouseY < y + 10) {
-				graphics.setTooltipForNextFrame(this.font, this.font.split(Component.translatable("diorama.export.corners_tip", this.groundY()), 190), mouseX, mouseY);
+			if (graphics.mouseX() >= 6 && graphics.mouseX() < SIDEBAR - 6 && graphics.mouseY() >= y - 1 && graphics.mouseY() < y + 10) {
+				graphics.setTooltipForNextFrame(this.font, this.font.split(Component.translatable("diorama.export.corners_tip", this.groundY()), 190), graphics.mouseX(), graphics.mouseY());
 			}
 		}
 		// Beside the buttons, not over what's being saved: how a save is going, how the last one went,
@@ -549,12 +549,12 @@ public final class ExportScreen extends Screen {
 			String text = this.font.plainSubstrByWidth(full, Math.max(0, this.width - 164));
 			graphics.text(this.font, text, 158, ph + 10, footerColour, false);
 			// Cut short on a narrow screen, it's all there under the mouse: the file name tells saves apart.
-			if (text.length() < full.length() && mouseX >= 158 && mouseY >= ph + 6 && mouseY < ph + 20) {
-				graphics.setTooltipForNextFrame(this.font, this.font.split(Component.literal(full), 190), mouseX, mouseY);
+			if (text.length() < full.length() && graphics.mouseX() >= 158 && graphics.mouseY() >= ph + 6 && graphics.mouseY() < ph + 20) {
+				graphics.setTooltipForNextFrame(this.font, this.font.split(Component.literal(full), 190), graphics.mouseX(), graphics.mouseY());
 			}
 		}
 
-		super.extractRenderState(graphics, mouseX, mouseY, a);
+		super.extractRenderState(graphics);
 		// The chosen level: a dark face with a white rim and underline, so it doesn't read as hovered or greyed out.
 		if (lod >= 0) {
 			Button chosen = this.detail[lod];
@@ -642,7 +642,7 @@ public final class ExportScreen extends Screen {
 		this.whole = whole;
 		for (EditBox corner : this.corners) {
 			if (corner != null) {
-				corner.visible = !whole;
+				corner.setVisible(!whole);
 			}
 		}
 		if (!whole) {
@@ -800,7 +800,7 @@ public final class ExportScreen extends Screen {
 		int tab = this.tabAt(x, y);
 		if (tab >= 0) {
 			this.showWhole(tab == 1);
-			this.minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+			this.minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK));
 			return true;
 		}
 		if (x < SIDEBAR || y >= this.previewHeight()) {

@@ -234,7 +234,7 @@ public final class ChunkSnapshot {
 				}
 			}
 		}
-		this.biomeZoomSeed = ((BiomeManagerAccessor) level.getBiomeManager()).diorama$biomeZoomSeed();
+		this.biomeZoomSeed = zoomSeed(level);
 		this.blendRadius = Minecraft.getInstance().options.biomeBlendRadius().get();
 		this.fallbackBiome = level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
 		this.hasSkyLight = level.dimensionType().hasSkyLight();
@@ -370,7 +370,7 @@ public final class ChunkSnapshot {
 				this.biomes[i] = around[i].biomes();
 			}
 		}
-		this.biomeZoomSeed = ((BiomeManagerAccessor) level.getBiomeManager()).diorama$biomeZoomSeed();
+		this.biomeZoomSeed = zoomSeed(level);
 		this.blendRadius = blendRadius;
 		this.fallbackBiome = level.registryAccess().lookupOrThrow(Registries.BIOME).getOrThrow(Biomes.PLAINS);
 		this.hasSkyLight = level.dimensionType().hasSkyLight();
@@ -688,7 +688,11 @@ public final class ChunkSnapshot {
 	 * assumes there.
 	 */
 	public @Nullable Holder<Biome> knownNoiseBiome(int quartX, int quartY, int quartZ) {
-		if (this.base != null) {
+		//? if >=26.4 {
+		// From 26.4 the game keeps a biome for each block, already fuzzed: a cell's is its middle block's.
+		return this.knownBiome((quartX << 2) + 2, (quartY << 2) + 2, (quartZ << 2) + 2);
+		//?} else {
+		/*if (this.base != null) {
 			return this.base.knownNoiseBiome(this.facing.worldBlockX(quartX, quartZ), quartY, this.facing.worldBlockZ(quartX, quartZ));
 		}
 		int dx = (quartX >> 2) - this.chunkX;
@@ -701,6 +705,40 @@ public final class ChunkSnapshot {
 		int y = Mth.clamp(quartY, minQuart, minQuart + (sections.length << 2) - 1);
 		PalettedContainerRO<Holder<Biome>> section = sections[(y >> 2) - this.minSectionY];
 		return section == null ? null : section.get(quartX & 3, y & 3, quartZ & 3);
+		*///?}
+	}
+
+	//? if >=26.4 {
+	/**
+	 * The biome at a block in this chunk or a neighbouring one, as the game had it when the snapshot
+	 * was taken, y clamped to the world's height like the game's own chunk lookup; null where it had
+	 * no chunk. From 26.4 that's the whole lookup: the game keeps a biome per block, already fuzzed
+	 * where the chunk was made, and the client is never sent the seed that fuzzed it.
+	 */
+	public @Nullable Holder<Biome> knownBiome(int x, int y, int z) {
+		if (this.base != null) {
+			return this.base.knownBiome(this.facing.worldBlockX(x, z), y, this.facing.worldBlockZ(x, z));
+		}
+		int dx = (x >> 4) - this.chunkX;
+		int dz = (z >> 4) - this.chunkZ;
+		PalettedContainerRO<Holder<Biome>>[] sections = dx < -1 || dx > 1 || dz < -1 || dz > 1 ? null : this.biomes[(dx + 1) * 3 + dz + 1];
+		if (sections == null || sections.length == 0) {
+			return null;
+		}
+		int minY = this.minSectionY << 4;
+		int clamped = Math.clamp(y, minY, minY + (sections.length << 4) - 1);
+		PalettedContainerRO<Holder<Biome>> section = sections[(clamped >> 4) - this.minSectionY];
+		return section == null ? null : section.get(x & 15, clamped & 15, z & 15);
+	}
+	//?}
+
+	/** The hashed seed the level's biome lookups fuzz positions with; from 26.4 the client has none. */
+	private static long zoomSeed(Level level) {
+		//? if >=26.4 {
+		return 0;
+		//?} else {
+		/*return ((BiomeManagerAccessor) level.getBiomeManager()).diorama$biomeZoomSeed();
+		*///?}
 	}
 
 	/** Whether the game had the neighbouring chunk at this offset when the snapshot was taken. */

@@ -1,6 +1,6 @@
 # Making an addon for Diorama
 
-Diorama has a small API for other mods: hide the minimap or the waypoints in the world while your mod shows its own view, read and edit the player's waypoints, and put markers and lines on the minimap and the full map. It has no Minecraft or mod loader types in it, so one jar works on every Minecraft version and loader Diorama runs on: Fabric, NeoForge and Forge, 1.20.1 to 26.3.
+Diorama has a small API for other mods: hide the minimap or the waypoints in the world while your mod shows its own view, read and edit the player's waypoints, and put markers and lines on the minimap and the full map. It has no Minecraft or mod loader types in it, so one jar works on every Minecraft version and loader Diorama runs on: Fabric, NeoForge and Forge, 1.20.1 to 26.4.
 
 **It is alpha.** Names and behaviour can still change before 1.0.0, and an alpha can drop or rename something the one before had. Each alpha has its own number (`1.0.0-alpha.1`, `1.0.0-alpha.2`, ...) and a published one never changes, so a build that worked once keeps resolving the same jar.
 

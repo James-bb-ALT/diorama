@@ -434,7 +434,12 @@ public final class XaeroImport {
 	/** The colour Xaero's draws for one of its colour indices. */
 	static int color(int index) {
 		int clamped = Math.max(0, Math.min(15 + EXTRA_COLORS.length, index));
-		return clamped < 16 ? WaypointShare.chatColor(clamped) : EXTRA_COLORS[clamped - 16].getTextColor();
+		//? if >=26.4 {
+		// From 26.4 a dye's text colour is the signs' (the game's only use of it).
+		return clamped < 16 ? WaypointShare.chatColor(clamped) : net.minecraft.client.renderer.blockentity.AbstractSignRenderer.BRIGHT_TEXT_COLORS.pick(EXTRA_COLORS[clamped - 16]);
+		//?} else {
+		/*return clamped < 16 ? WaypointShare.chatColor(clamped) : EXTRA_COLORS[clamped - 16].getTextColor();
+		*///?}
 	}
 
 	/**

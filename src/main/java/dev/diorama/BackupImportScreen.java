@@ -306,7 +306,7 @@ public final class BackupImportScreen extends Screen {
 	}
 
 	private static void show(Button button, boolean shown) {
-		button.visible = shown;
+		button.setVisible(shown);
 		button.active = shown;
 	}
 
@@ -337,8 +337,8 @@ public final class BackupImportScreen extends Screen {
 
 	//? if >=1.21 {
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-		super.extractBackground(graphics, mouseX, mouseY, a);
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
 	//?} else {
 	/*@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float a) {

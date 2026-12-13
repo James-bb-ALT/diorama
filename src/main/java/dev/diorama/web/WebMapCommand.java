@@ -23,7 +23,7 @@ public final class WebMapCommand {
 		CommandNode<CommandSourceStack> waypoint = WaypointCommand.register(dispatcher);
 		dispatcher.register(Commands.literal("diorama-web")
 			//? if >=1.21.11 {
-			.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+			.requires(Commands.hasPermission(net.minecraft.commands.CommandPermissionLevels.LEVEL_GAMEMASTERS))
 			//?} else {
 			/*.requires(source -> source.hasPermission(2))
 			*///?}

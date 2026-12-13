@@ -37,6 +37,14 @@ apply(from = rootProject.file("gradle/common.gradle.kts"))
 sourceSets.configureEach {
 	java.exclude("dev/diorama/**/neoforge/**", "dev/diorama/**/forge/**")
 }
+// From 26.4 Minecraft keeps its copy of the OpenGL state per device, out of reach, so the raw OpenGL
+// GPU bake, which changes that state only through Minecraft's own calls, can't be built
+// (GpuTileBaker bakes through Minecraft's GPU layer there, as it does by default from 26.2).
+if (sc.current.parsed >= "26.4") {
+	sourceSets.named("main") {
+		java.exclude("dev/diorama/render/gpu/GlBakeBackend.java", "dev/diorama/render/gpu/GlState.java")
+	}
+}
 tasks.withType<ProcessResources>().configureEach {
 	exclude("META-INF/neoforge.mods.toml", "META-INF/mods.toml")
 }

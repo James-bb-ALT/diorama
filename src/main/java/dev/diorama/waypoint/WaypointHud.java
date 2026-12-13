@@ -33,9 +33,11 @@ public final class WaypointHud implements HudElement {
 	private final WaypointBeams beams = new WaypointBeams();
 
 	@Override
-	//? if >=1.21 {
-	public void extractRenderState(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
-	//?} else {
+	//? if >=26.4 && fabric {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
+	//?} else if >=1.21 {
+	/*public void extractRenderState(GuiGraphicsExtractor graphics, DeltaTracker deltaTracker) {
+	*///?} else {
 	/*public void extractRenderState(GuiGraphicsExtractor graphics, float partialTick) {
 	*///?}
 		Minecraft mc = Minecraft.getInstance();

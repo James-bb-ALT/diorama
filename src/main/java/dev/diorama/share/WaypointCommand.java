@@ -1,7 +1,7 @@
 package dev.diorama.share;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.tree.CommandNode;
 import java.util.List;
@@ -25,23 +25,32 @@ public final class WaypointCommand {
 	public static CommandNode<CommandSourceStack> register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(Commands.literal("diorama-server")
 			//? if >=1.21.11 {
-			.requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
+			.requires(Commands.hasPermission(net.minecraft.commands.CommandPermissionLevels.LEVEL_GAMEMASTERS))
 			//?} else {
 			/*.requires(source -> source.hasPermission(2))
 			*///?}
 			.then(Commands.literal("waypoint")
-				.then(Commands.literal("add").then(Commands.argument("name", StringArgumentType.greedyString()).executes(WaypointCommand::add)))
-				.then(Commands.literal("remove").then(Commands.argument("name", StringArgumentType.greedyString())
-					.suggests((context, builder) -> {
-						OperatorWaypoints waypoints = OperatorWaypoints.of(context.getSource().getServer());
-						if (waypoints != null) {
-							String typed = builder.getRemaining().toLowerCase(Locale.ROOT);
-							waypoints.all().stream().map(OperatorWaypoints.Placed::name).filter(name -> name.toLowerCase(Locale.ROOT).startsWith(typed)).forEach(builder::suggest);
-						}
-						return builder.buildFuture();
-					}).executes(WaypointCommand::remove)))
+				.then(Commands.literal("add").then(Commands.argument("name", StringArgument.greedyString()).executes(WaypointCommand::add)))
+				.then(Commands.literal("remove").then(Commands.argument("name", StringArgument.greedyString())
+					//? if >=26.4 {
+					// From 26.4 a command's suggestions are the game's kind, worked out on the server.
+					.suggests(net.minecraft.commands.suggestions.SuggestionProviders.serverOnly((server, context, builder) -> names(server, builder)))
+					//?} else {
+					/*.suggests((context, builder) -> names(context.getSource().getServer(), builder))
+					*///?}
+					.executes(WaypointCommand::remove)))
 				.then(Commands.literal("list").executes(WaypointCommand::list))));
 		return dispatcher.getRoot().getChild("diorama-server").getChild("waypoint");
+	}
+
+	/** The names of the server's waypoints that start as typed. */
+	private static java.util.concurrent.CompletableFuture<com.mojang.brigadier.suggestion.Suggestions> names(net.minecraft.server.MinecraftServer server, com.mojang.brigadier.suggestion.SuggestionsBuilder builder) {
+		OperatorWaypoints waypoints = OperatorWaypoints.of(server);
+		if (waypoints != null) {
+			String typed = builder.getRemaining().toLowerCase(Locale.ROOT);
+			waypoints.all().stream().map(OperatorWaypoints.Placed::name).filter(name -> name.toLowerCase(Locale.ROOT).startsWith(typed)).forEach(builder::suggest);
+		}
+		return builder.buildFuture();
 	}
 
 	/** The server's waypoints, or null after telling the operator they can't be changed. */
@@ -64,7 +73,7 @@ public final class WaypointCommand {
 		if (waypoints == null) {
 			return 0;
 		}
-		String name = StringArgumentType.getString(context, "name").strip();
+		String name = StringArgument.getString(context, "name").strip();
 		if (name.isEmpty() || name.length() > OperatorWaypoints.LONGEST_NAME) {
 			context.getSource().sendFailure(Component.literal("A waypoint's name is 1 to " + OperatorWaypoints.LONGEST_NAME + " characters"));
 			return 0;
@@ -93,7 +102,7 @@ public final class WaypointCommand {
 		if (waypoints == null) {
 			return 0;
 		}
-		String name = StringArgumentType.getString(context, "name").strip();
+		String name = StringArgument.getString(context, "name").strip();
 		OperatorWaypoints.Placed placed = waypoints.named(name);
 		if (placed == null) {
 			context.getSource().sendFailure(Component.literal("The server has no waypoint named " + name));

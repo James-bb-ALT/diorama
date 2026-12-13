@@ -399,14 +399,22 @@ public final class WaypointEditScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		// A 1.20.1 screen draws its own background.
 		//? if <1.21 {
 		/*this.renderBackground(graphics);
 		*///?}
 		// Nothing under the open list of folders lights up or shows its tooltip.
 		boolean menuOpen = this.folderMenu != null;
-		super.extractRenderState(graphics, menuOpen ? -1 : mouseX, menuOpen ? -1 : mouseY, a);
+		//? if >=26.4 {
+		if (menuOpen) {
+			graphics.extractWithoutMouse(() -> super.extractRenderState(graphics));
+		} else {
+			super.extractRenderState(graphics);
+		}
+		//?} else {
+		/*super.extractRenderState(graphics, menuOpen ? -1 : mouseX, menuOpen ? -1 : mouseY, a);
+		*///?}
 		int left = this.left();
 		int top = this.top();
 		graphics.centeredText(this.font, this.title, this.width / 2, top - 12, 0xFFFFFFFF);
@@ -421,14 +429,14 @@ public final class WaypointEditScreen extends Screen {
 		if (current != null) {
 			graphics.text(this.font, Component.literal("· ").append(current.name()), left + this.font.width(colourLabel) + 4, top + 81, 0xFFFFFFFF, true);
 		}
-		this.drawSwatches(graphics, menuOpen ? -1 : mouseX, menuOpen ? -1 : mouseY);
+		this.drawSwatches(graphics, menuOpen ? -1 : graphics.mouseX(), menuOpen ? -1 : graphics.mouseY());
 		this.drawPreview(graphics);
 		FolderMenu menu = this.folderMenu;
 		if (menu != null) {
 			// Over everything drawn so far, text included.
 			//? if >=1.21.6 {
 			graphics.nextStratum();
-			menu.draw(graphics, mouseX, mouseY);
+			menu.draw(graphics, graphics.mouseX(), graphics.mouseY());
 			//?} else {
 			/*graphics.flush();
 			var pose = graphics.pose();

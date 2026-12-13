@@ -93,7 +93,7 @@ public final class NightLook {
 		/*// Until 1.21.2 the client worked this out only when a level loaded.
 		level.updateSkyBrightness();
 		*///?}
-		return Mth.clamp(level.getSkyDarken() / (float) FULL_NIGHT, 0, 1);
+		return Math.clamp(level.getSkyDarken() / (float) FULL_NIGHT, 0, 1);
 	}
 
 	/**

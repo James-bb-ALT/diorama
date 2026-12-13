@@ -29,6 +29,17 @@ import org.jspecify.annotations.Nullable;
  * too. It keeps nothing between reads, so threads can share one.
  */
 public final class ChunkTags {
+	/**
+	 * A saved chunk's generation step, and for a chunk from before 1.18 the step it really reached
+	 * (see {@link #finished}). 26.4 renamed both.
+	 */
+	//? if >=26.4 {
+	public static final String STATUS = "status";
+	public static final String RETROGEN = "retrogen";
+	//?} else {
+	/*public static final String STATUS = "Status";
+	public static final String RETROGEN = "below_zero_retrogen";
+	*///?}
 	private final Level level;
 	private final boolean withLight;
 	private final Codec<PalettedContainer<BlockState>> blockStates;
@@ -212,9 +223,9 @@ public final class ChunkTags {
 	 * has yet to add the new depths under it; {@code below_zero_retrogen} names what it really was.
 	 */
 	public static boolean finished(CompoundTag tag) {
-		String status = Nbt.string(tag, "Status");
+		String status = Nbt.string(tag, STATUS);
 		if ("empty".equals(status) || "minecraft:empty".equals(status)) {
-			status = Nbt.string(Nbt.compound(tag, "below_zero_retrogen"), "target_status");
+			status = Nbt.string(Nbt.compound(tag, RETROGEN), "target_status");
 			return status.endsWith("heightmaps") || status.endsWith("initialize_light") || status.endsWith("light") || status.endsWith("spawn") || status.endsWith("full");
 		}
 		return status.equals("full") || status.equals("minecraft:full");
@@ -226,9 +237,9 @@ public final class ChunkTags {
 	 * waiting for its new depths (see {@link #finished}) has had its biomes all along.
 	 */
 	public static boolean hasBiomes(CompoundTag tag) {
-		String status = Nbt.string(tag, "Status");
+		String status = Nbt.string(tag, STATUS);
 		if ("empty".equals(status) || "minecraft:empty".equals(status)) {
-			return !Nbt.string(Nbt.compound(tag, "below_zero_retrogen"), "target_status").isEmpty();
+			return !Nbt.string(Nbt.compound(tag, RETROGEN), "target_status").isEmpty();
 		}
 		return !status.isEmpty() && !status.endsWith("structure_starts") && !status.endsWith("structure_references");
 	}

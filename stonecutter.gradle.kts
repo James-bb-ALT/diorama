@@ -1,7 +1,7 @@
 plugins {
 	id("dev.kikugie.stonecutter")
-	id("net.fabricmc.fabric-loom") version "1.18-SNAPSHOT" apply false
-	id("net.fabricmc.fabric-loom-remap") version "1.18-SNAPSHOT" apply false
+	id("net.fabricmc.fabric-loom") version "1.19-SNAPSHOT" apply false
+	id("net.fabricmc.fabric-loom-remap") version "1.19-SNAPSHOT" apply false
 	id("net.neoforged.moddev") version "2.0.148" apply false
 	id("net.neoforged.moddev.legacyforge") version "2.0.148" apply false
 }
@@ -9,7 +9,7 @@ plugins {
 // The version the source files are written for. Keep it at the newest version: the renames below
 // only translate newest names to older ones, so the source can't be switched to an older version
 // and back. Version-specific code that isn't a rename goes in //? if blocks.
-stonecutter active "26.3"
+stonecutter active "26.4"
 
 // Game tests bake with the tracer unless a run asks otherwise with DIORAMA_GPU_BAKE: it's what they
 // were written against, and what boat.dev's graphics-free VMs can do at speed. 0 is the tracer, 1
@@ -96,7 +96,51 @@ stonecutter parameters {
 		"\\bcom\\.mojang\\.renderpearl\\.api\\.pipeline\\." to "com.mojang.blaze3d.pipeline.",
 		"\\bcom\\.mojang\\.renderpearl\\.api\\.textures\\." to "com.mojang.blaze3d.textures.",
 	)
-	for ((renamedIn, renames) in listOf("26.1" to before26, "26.2" to before262, "26.3" to before263)) {
+	// Renamed in 26.4. Stonecutter makes each replacement once, on the source as written: one
+	// rename's output isn't renamed again by another list, and two matches mustn't overlap. So these
+	// give each older version its final name, and match around the names the lists above rename
+	// (the lookbehinds leave GuiGraphicsExtractor and extractRenderState to before26).
+	// 26.3 had moved the render pipeline and vertex format to com.mojang.renderpearl.api; 26.4 and
+	// the versions before 26.3 have them in com.mojang.blaze3d.
+	val renderPipeline = if (current.parsed >= "26.3") "com.mojang.renderpearl.api.pipeline.RenderPipeline" else "com.mojang.blaze3d.pipeline.RenderPipeline"
+	val beforeTooltipRule = if (current.parsed < "1.21.6") "(?<!\\bgraphics\\.setTooltipForNextFrame\\(this\\.font, [^\\n]{0,300})" else ""
+	val before264 = listOf(
+		// A screen drew with the mouse position and the frame's partial tick handed in, not read off
+		// the GUI context.
+		"(?<=\\bvoid (?:extractRenderState|extractBackground)\\(GuiGraphicsExtractor graphics)\\)" to ", int mouseX, int mouseY, float a)",
+		"(?<=\\b(?:super|this\\.\\w{1,40})\\.(?:extractRenderState|extractBackground)\\(graphics)\\)" to ", mouseX, mouseY, a)",
+		// Before 1.21.6 a tooltip statement is before1_21_6's to rewrite whole, mouse and all.
+		"$beforeTooltipRule\\bgraphics\\.mouseX\\(\\)" to "mouseX",
+		"$beforeTooltipRule\\bgraphics\\.mouseY\\(\\)" to "mouseY",
+		"\\bgraphics\\.partialTicks\\(\\)" to "a",
+		// Whether a widget is shown was a public field. Each call is a whole statement on one line.
+		"\\.isVisible\\(\\)" to ".visible",
+		"\\.setVisible\\(([^,;]*)\\);" to ".visible = $1;",
+		// The GUI drew with render pipelines, not GUI pipelines.
+		"import net\\.minecraft\\.client\\.gui\\.GuiPipeline;" to "import $renderPipeline;\nimport net.minecraft.client.renderer.RenderPipelines;",
+		"\\bGuiPipeline\\.TEXTURED\\b" to "RenderPipelines.GUI_TEXTURED",
+		"\\bGuiPipeline\\.DEFAULT\\b" to "RenderPipelines.GUI",
+		"(?<!\\.)\\bGuiPipeline\\b(?!\\.)" to "RenderPipeline",
+		"\\bnet\\.minecraft\\.client\\.renderer\\.pipeline\\.RenderPipelines\\b" to "net.minecraft.client.renderer.RenderPipelines",
+		"\\bcom\\.mojang\\.blaze3d\\.pipeline\\.RenderPipeline\\b" to renderPipeline,
+		// Command permission levels were on Commands.
+		"\\bnet\\.minecraft\\.commands\\.CommandPermissionLevels\\." to "net.minecraft.commands.Commands.",
+		// A command took Brigadier's own string argument; from 26.4 the game's wraps it.
+		"import net\\.minecraft\\.commands\\.arguments\\.StringArgument;" to "import com.mojang.brigadier.arguments.StringArgumentType;",
+		"\\bStringArgument\\." to "StringArgumentType.",
+		// A UI sound took its pitch, and walking a text's parts had no bound to leave off.
+		"\\bSimpleSoundInstance\\.forUI\\((SoundEvents\\.\\w+)\\)" to "SimpleSoundInstance.forUI($1, 1.0F)",
+		"\\.visitUnbounded\\(" to ".visit(",
+		// The tests' key presses: a key event didn't say whether it was a repeat.
+		"(new (?:net\\.minecraft\\.client\\.input\\.)?KeyEvent\\((?:[^()]|\\([^()]*\\))*?), false\\)" to "$1)",
+		// The tests' HUD probes: a HUD element was handed the frame's delta tracker.
+		"\\bgraphics -> " to "(graphics, delta) -> ",
+		// And a screen's draw events the mouse and the partial tick.
+		"\\(s, graphics\\) -> " to "(s, graphics, mouseX, mouseY, delta) -> ",
+	) + if (current.parsed >= "26.3") listOf(
+		"\\bcom\\.mojang\\.blaze3d\\.vertex\\.VertexFormat\\b" to "com.mojang.renderpearl.api.vertex.VertexFormat",
+	) else emptyList()
+	for ((renamedIn, renames) in listOf("26.4" to before264, "26.1" to before26, "26.2" to before262, "26.3" to before263)) {
 		for ((pattern, older) in renames) {
 			replacements.regex(current.parsed < renamedIn) {
 				replace(pattern, older, "(?!)", "never")
@@ -143,7 +187,7 @@ stonecutter parameters {
 		"\\bgraphics\\.pose\\(\\)\\.translate\\((.*)\\);" to "graphics.pose().translate($1, 0);",
 		"\\bgraphics\\.pose\\(\\)\\.scale\\((.*)\\);" to "graphics.pose().scale($1, $1, 1);",
 		// A screen's tooltip was set on the screen, which draws it after everything else.
-		"\\bgraphics\\.setTooltipForNextFrame\\(this\\.font, (.*), mouseX, mouseY\\);" to "this.setTooltipForNextRenderPass($1);",
+		"\\bgraphics\\.setTooltipForNextFrame\\(this\\.font, (.*), (?:graphics\\.)?mouseX(?:\\(\\))?, (?:graphics\\.)?mouseY(?:\\(\\))?\\);" to "this.setTooltipForNextRenderPass($1);",
 	)
 	for ((pattern, older) in before1_21_6) {
 		replacements.regex(current.parsed < "1.21.6") {

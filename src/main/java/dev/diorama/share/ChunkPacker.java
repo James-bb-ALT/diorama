@@ -144,7 +144,7 @@ final class ChunkPacker {
 
 		CompoundTag out = new CompoundTag();
 		out.putInt("DataVersion", ChunkTags.dataVersion());
-		out.putString("Status", "minecraft:full");
+		out.putString(ChunkTags.STATUS, "minecraft:full");
 		out.putInt("xPos", chunkX);
 		out.putInt("zPos", chunkZ);
 		// No height maps: the client works them out from the blocks, which saves about half a kilobyte.

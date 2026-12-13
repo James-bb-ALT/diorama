@@ -51,8 +51,8 @@ final class FaceWaypointTest {
 		}
 		DioramaClientTest.clickAtGui(context, row[0], row[1]);
 		Button face = context.computeOnClient(mc -> DioramaClientTest.buttonLabelled(mc.gui.screen(), "Face"));
-		if (!face.visible || !face.active) {
-			throw new AssertionError("The selected row's Face button is " + (face.visible ? "off" : "hidden"));
+		if (!face.isVisible() || !face.active) {
+			throw new AssertionError("The selected row's Face button is " + (face.isVisible() ? "off" : "hidden"));
 		}
 		context.takeScreenshot("face-2-list");
 		// Moved onto the button a frame before the click, as a hand does: the game turns the player by

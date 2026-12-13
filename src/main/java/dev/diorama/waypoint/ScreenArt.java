@@ -1,9 +1,8 @@
 package dev.diorama.waypoint;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.screens.Screen;
 //? if >=1.21.6 {
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 //?}
 import net.minecraft.resources.Identifier;
 
@@ -11,6 +10,9 @@ import net.minecraft.resources.Identifier;
 public final class ScreenArt {
 	/** The darker panel vanilla puts under a list while a world is open. */
 	private static final Identifier LIST_BACKGROUND = Identifier.withDefaultNamespace("textures/gui/inworld_menu_list_background.png");
+	/** The separators above and below it (Screen keeps its own private from 26.4). */
+	public static final Identifier INWORLD_HEADER_SEPARATOR = Identifier.withDefaultNamespace("textures/gui/inworld_header_separator.png");
+	public static final Identifier INWORLD_FOOTER_SEPARATOR = Identifier.withDefaultNamespace("textures/gui/inworld_footer_separator.png");
 	static final Identifier SEARCH = Identifier.withDefaultNamespace("icon/search");
 	public static final Identifier TEXT_FIELD = Identifier.withDefaultNamespace("widget/text_field");
 	static final Identifier TEXT_FIELD_FOCUSED = Identifier.withDefaultNamespace("widget/text_field_highlighted");
@@ -34,7 +36,7 @@ public final class ScreenArt {
 	/** A GUI sprite (nine-sliced where its metadata says so) stretched over the rectangle. */
 	public static void sprite(GuiGraphicsExtractor graphics, Identifier sprite, int x, int y, int width, int height) {
 		//? if >=1.21.6 {
-		graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, x, y, width, height);
+		graphics.blitSprite(GuiPipeline.TEXTURED, sprite, x, y, width, height);
 		//?} else if >=1.21.2 {
 		/*graphics.blitSprite(net.minecraft.client.renderer.RenderType::guiTextured, sprite, x, y, width, height);
 		*///?} else if >=1.21 {
@@ -70,18 +72,18 @@ public final class ScreenArt {
 		int h = y1 - y0;
 		// Texture offsets as vanilla's lists use them, so the pattern sits the same way.
 		//? if >=1.21.6 {
-		graphics.blit(RenderPipelines.GUI_TEXTURED, LIST_BACKGROUND, x0, y0, x1, y1, w, h, 32, 32);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, Screen.INWORLD_HEADER_SEPARATOR, x0, y0 - 2, 0, 0, w, 2, 32, 2);
-		graphics.blit(RenderPipelines.GUI_TEXTURED, Screen.INWORLD_FOOTER_SEPARATOR, x0, y1, 0, 0, w, 2, 32, 2);
+		graphics.blit(GuiPipeline.TEXTURED, LIST_BACKGROUND, x0, y0, x1, y1, w, h, 32, 32);
+		graphics.blit(GuiPipeline.TEXTURED, INWORLD_HEADER_SEPARATOR, x0, y0 - 2, 0, 0, w, 2, 32, 2);
+		graphics.blit(GuiPipeline.TEXTURED, INWORLD_FOOTER_SEPARATOR, x0, y1, 0, 0, w, 2, 32, 2);
 		//?} else if >=1.21.2 {
 		/*graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, LIST_BACKGROUND, x0, y0, x1, y1, w, h, 32, 32);
-		graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, Screen.INWORLD_HEADER_SEPARATOR, x0, y0 - 2, 0, 0, w, 2, 32, 2);
-		graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, Screen.INWORLD_FOOTER_SEPARATOR, x0, y1, 0, 0, w, 2, 32, 2);
+		graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, INWORLD_HEADER_SEPARATOR, x0, y0 - 2, 0, 0, w, 2, 32, 2);
+		graphics.blit(net.minecraft.client.renderer.RenderType::guiTextured, INWORLD_FOOTER_SEPARATOR, x0, y1, 0, 0, w, 2, 32, 2);
 		*///?} else if >=1.21 {
 		/*com.mojang.blaze3d.systems.RenderSystem.enableBlend();
 		graphics.blit(LIST_BACKGROUND, x0, y0, x1, y1, w, h, 32, 32);
-		graphics.blit(Screen.INWORLD_HEADER_SEPARATOR, x0, y0 - 2, 0, 0, w, 2, 32, 2);
-		graphics.blit(Screen.INWORLD_FOOTER_SEPARATOR, x0, y1, 0, 0, w, 2, 32, 2);
+		graphics.blit(INWORLD_HEADER_SEPARATOR, x0, y0 - 2, 0, 0, w, 2, 32, 2);
+		graphics.blit(INWORLD_FOOTER_SEPARATOR, x0, y1, 0, 0, w, 2, 32, 2);
 		com.mojang.blaze3d.systems.RenderSystem.disableBlend();
 		*///?} else {
 		/*// 1.20.1 has none of these textures; each is a flat colour per row, so this fills those.

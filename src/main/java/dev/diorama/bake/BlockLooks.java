@@ -234,9 +234,16 @@ public final class BlockLooks extends Looks {
 			//?} else {
 			/*TextureAtlasSprite stone = particle(models.getBlockModel(net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()));
 			*///?}
-			if (stone != null && mc.getTextureManager().getTexture(stone.atlasLocation()) instanceof TextureAtlas blocks) {
+			//? if >=26.4 {
+			// From 26.4 atlases aren't the texture manager's: the atlas manager has them.
+			if (stone != null) {
+				atlas = mc.getAtlasManager().getAtlasOrThrow(stone.atlasLocation());
+			}
+			//?} else {
+			/*if (stone != null && mc.getTextureManager().getTexture(stone.atlasLocation()) instanceof TextureAtlas blocks) {
 				atlas = blocks;
 			}
+			*///?}
 		} catch (RuntimeException | Error e) {
 			// Without it, a texture a reload freed adds no colour.
 		}
@@ -689,7 +696,15 @@ public final class BlockLooks extends Looks {
 				if (!Minecraft.getInstance().isSameThread()) {
 					return null;
 				}
-				atlas = Minecraft.getInstance().getTextureManager().getTexture(old.atlasLocation()) instanceof TextureAtlas found ? found : null;
+				//? if >=26.4 {
+				try {
+					atlas = Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(old.atlasLocation());
+				} catch (IllegalArgumentException e) {
+					atlas = null;
+				}
+				//?} else {
+				/*atlas = Minecraft.getInstance().getTextureManager().getTexture(old.atlasLocation()) instanceof TextureAtlas found ? found : null;
+				*///?}
 				if (atlas == null) {
 					return null;
 				}

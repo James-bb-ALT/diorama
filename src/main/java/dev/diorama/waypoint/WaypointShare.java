@@ -413,7 +413,7 @@ public final class WaypointShare {
 
 	/** Whether part of the line runs the "Add" link's command when clicked. */
 	private static boolean hasAddLink(Component message) {
-		return message.visit((style, text) -> {
+		return message.visitUnbounded((style, text) -> {
 			//? if >=1.21.5 {
 			String command = style.getClickEvent() instanceof ClickEvent.RunCommand run ? run.command() : null;
 			//?} else {

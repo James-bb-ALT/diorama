@@ -224,8 +224,8 @@ final class MinimapAllocTest {
 				return true;
 			}
 			//? if >=1.21.6 && fabric {
-			net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementBefore(Diorama.id("minimap"), Diorama.id("test_alloc_before"), (graphics, delta) -> start());
-			net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(Diorama.id("minimap"), Diorama.id("test_alloc_after"), (graphics, delta) -> end());
+			net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementBefore(Diorama.id("minimap"), Diorama.id("test_alloc_before"), graphics -> start());
+			net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry.attachElementAfter(Diorama.id("minimap"), Diorama.id("test_alloc_after"), graphics -> end());
 			registered = true;
 			//?} else if fabric {
 			/*// Diorama's callback is in the default phase; this phase goes before it, and a callback added now comes after it.

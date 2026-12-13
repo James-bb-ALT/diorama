@@ -128,7 +128,7 @@ public final class ServerAddressesScreen extends Screen {
 		}
 		// The row in use has nothing to do.
 		boolean shown = selected != null && index >= 0 && index < this.visibleRows && !selected.equals(this.inUse);
-		use.visible = shown;
+		use.setVisible(shown);
 		use.active = shown;
 		use.setPosition(this.width / 2 + LIST_WIDTH / 2 - 2 - use.getWidth(), shown ? this.rowY(index) + 2 : 0);
 	}
@@ -160,8 +160,8 @@ public final class ServerAddressesScreen extends Screen {
 
 	//? if >=1.21 {
 	@Override
-	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-		super.extractBackground(graphics, mouseX, mouseY, a);
+	public void extractBackground(GuiGraphicsExtractor graphics) {
+		super.extractBackground(graphics);
 	//?} else {
 	/*@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float a) {
@@ -199,7 +199,7 @@ public final class ServerAddressesScreen extends Screen {
 				ScreenArt.selection(graphics, left, y, right, y + ROW);
 			}
 			Button use = this.use;
-			int room = right - (selected && use != null && use.visible ? use.getWidth() + 6 : 6) - (left + TEXT_LEFT);
+			int room = right - (selected && use != null && use.isVisible() ? use.getWidth() + 6 : 6) - (left + TEXT_LEFT);
 			String detail = row.detail();
 			if (row.address().equals(this.inUse)) {
 				String inUse = Component.translatable("diorama.maps.in_use").getString();

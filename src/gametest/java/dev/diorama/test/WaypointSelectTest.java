@@ -84,7 +84,7 @@ final class WaypointSelectTest {
 					int left = mc.gui.screen().width / 2 - 340 / 2;
 					int leftmost = Integer.MAX_VALUE;
 					for (var child : mc.gui.screen().children()) {
-						if (child instanceof Button button && button.visible && button.getY() > 70 && button.getY() < mc.gui.screen().height - 40) {
+						if (child instanceof Button button && button.isVisible() && button.getY() > 70 && button.getY() < mc.gui.screen().height - 40) {
 							leftmost = Math.min(leftmost, button.getX());
 						}
 					}
@@ -277,7 +277,7 @@ final class WaypointSelectTest {
 		return context.computeOnClient(mc -> {
 			List<Button> buttons = new ArrayList<>();
 			for (var child : mc.gui.screen().children()) {
-				if (child instanceof Button button && button.visible && button.getY() > 70 && button.getY() < mc.gui.screen().height - 40) {
+				if (child instanceof Button button && button.isVisible() && button.getY() > 70 && button.getY() < mc.gui.screen().height - 40) {
 					buttons.add(button);
 				}
 			}
@@ -289,7 +289,7 @@ final class WaypointSelectTest {
 	private static void clickRowButton(ClientGameTestContext context, String label) {
 		DioramaClientTest.clickAt(context, context.computeOnClient(mc -> {
 			for (var child : mc.gui.screen().children()) {
-				if (child instanceof Button button && button.visible && button.getY() > 70 && button.getMessage().getString().equals(label)) {
+				if (child instanceof Button button && button.isVisible() && button.getY() > 70 && button.getMessage().getString().equals(label)) {
 					return button;
 				}
 			}

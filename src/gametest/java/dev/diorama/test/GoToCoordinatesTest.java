@@ -75,7 +75,7 @@ final class GoToCoordinatesTest {
 			throw new AssertionError("Typing " + x + ", " + z + " marked " + java.util.Arrays.toString(mark) + ", and the ground there is at " + py);
 		}
 		expectCentre(context, x, mark[1], z, "After typing " + x + ", " + z);
-		if (context.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).goBox().visible)) {
+		if (context.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).goBox().isVisible())) {
 			throw new AssertionError("The box stayed open after Enter took the view to the place");
 		}
 		// What the map itself says is in the middle of the screen: that column.
@@ -94,7 +94,7 @@ final class GoToCoordinatesTest {
 		// Ctrl+V. From 1.21.9 the key press itself says Ctrl is down, which the test's own key presses leave out.
 		context.getInput().holdControl();
 		//? if >=1.21.9 {
-		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_V, V_LETTER, CONTROL)));
+		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_V, V_LETTER, CONTROL, false)));
 		//?} else {
 		/*context.getInput().pressKey(InputConstants.KEY_V);
 		*///?}
@@ -135,7 +135,7 @@ final class GoToCoordinatesTest {
 		context.takeScreenshot("go-to-07-no-coordinates");
 		String problem = context.computeOnClient(mc -> {
 			MapScreen map = (MapScreen) mc.gui.screen();
-			return map.goBox().visible ? map.goProblem() : "box closed";
+			return map.goBox().isVisible() ? map.goProblem() : "box closed";
 		});
 		if (problem == null || !problem.startsWith("Nothing found")) {
 			throw new AssertionError("Enter on text without coordinates: " + problem);
@@ -152,7 +152,7 @@ final class GoToCoordinatesTest {
 		// Esc puts the box away and leaves the map open.
 		pressEscape(context);
 		context.runOnClient(mc -> {
-			if (!(mc.gui.screen() instanceof MapScreen map) || map.goBox().visible) {
+			if (!(mc.gui.screen() instanceof MapScreen map) || map.goBox().isVisible()) {
 				throw new AssertionError("Esc with the coordinates box open didn't just close the box");
 			}
 		});
@@ -167,7 +167,7 @@ final class GoToCoordinatesTest {
 		context.takeScreenshot("go-to-08-no-map");
 		String noMap = context.computeOnClient(mc -> {
 			MapScreen map = (MapScreen) mc.gui.screen();
-			return map.goBox().visible ? map.goProblem() : "box closed";
+			return map.goBox().isVisible() ? map.goProblem() : "box closed";
 		});
 		after = context.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).centre());
 		if (noMap == null || !noMap.startsWith("No map of") || after[0] != before[0] || after[1] != before[1]) {
@@ -316,7 +316,7 @@ final class GoToCoordinatesTest {
 			throw new AssertionError(when + " marked " + java.util.Arrays.toString(mark) + ", not " + waypoint.name + " at " + waypoint.x + ", " + waypoint.y + ", " + waypoint.z);
 		}
 		expectCentre(context, waypoint.x, waypoint.y, waypoint.z, when);
-		if (context.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).goBox().visible)) {
+		if (context.computeOnClient(mc -> ((MapScreen) mc.gui.screen()).goBox().isVisible())) {
 			throw new AssertionError(when + " left the box open");
 		}
 	}
@@ -332,7 +332,7 @@ final class GoToCoordinatesTest {
 		// At once, before a frame is drawn: the first key after the click is the box's.
 		context.runOnClient(mc -> {
 			MapScreen map = (MapScreen) mc.gui.screen();
-			if (!map.goBox().visible || map.getFocused() != map.goBox()) {
+			if (!map.goBox().isVisible() || map.getFocused() != map.goBox()) {
 				throw new AssertionError("Clicking Go to coordinates didn't open its box ready to type in");
 			}
 		});
@@ -340,7 +340,7 @@ final class GoToCoordinatesTest {
 
 	private static void pressEscape(ClientGameTestContext context) {
 		//? if >=1.21.9 {
-		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_ESCAPE, 0, 0)));
+		context.runOnClient(mc -> mc.gui.screen().keyPressed(new net.minecraft.client.input.KeyEvent(InputConstants.KEY_ESCAPE, 0, 0, false)));
 		//?} else {
 		/*context.runOnClient(mc -> mc.gui.screen().keyPressed(InputConstants.KEY_ESCAPE, 0, 0));
 		*///?}

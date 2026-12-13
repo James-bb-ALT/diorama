@@ -104,15 +104,37 @@ public final class Waypoints {
 		if (connection == null || !Settings.get().teleportCommand.equals(Settings.DEFAULT_TELEPORT_COMMAND) || !canTeleport()) {
 			return false;
 		}
-		var execute = connection.getCommands().getRoot().getChild("execute");
+		var execute = serverCommands(connection).getChild("execute");
 		return execute != null && execute.getChild("in") != null
 			&& connection.levels().stream().anyMatch(level -> level.identifier().toString().equals(dimension));
 	}
 
 	private static boolean mayUse(String command) {
 		var connection = Minecraft.getInstance().getConnection();
-		return connection != null && connection.getCommands().getRoot().getChild(command.split(" ", 2)[0]) != null;
+		return connection != null && serverCommands(connection).getChild(command.split(" ", 2)[0]) != null;
 	}
+
+	/** The commands the server lets the player use, as it sent them. */
+	public static com.mojang.brigadier.tree.RootCommandNode<?> serverCommands(net.minecraft.client.multiplayer.ClientPacketListener connection) {
+		//? if >=26.4 {
+		// From 26.4 the client keeps them in a SuggestionBox, which doesn't hand its tree out.
+		try {
+			if (dispatcher == null) {
+				java.lang.reflect.Field field = net.minecraft.commands.CommandBox.class.getDeclaredField("dispatcher");
+				field.setAccessible(true);
+				dispatcher = field;
+			}
+			return ((com.mojang.brigadier.CommandDispatcher<?>) dispatcher.get(connection.commandSuggestions())).getRoot();
+		} catch (ReflectiveOperationException | RuntimeException e) {
+			return new com.mojang.brigadier.tree.RootCommandNode<>();
+		}
+		//?} else {
+		/*return connection.getCommands().getRoot();
+		*///?}
+	}
+	//? if >=26.4 {
+	private static java.lang.reflect.@Nullable Field dispatcher;
+	//?}
 
 	/** Sends the player's teleport command, {@code /tp} unless they changed it, to a block position in a dimension. */
 	public static void teleport(String dimension, int x, int y, int z) {

@@ -2,7 +2,7 @@
 package dev.diorama.render;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.mojang.renderpearl.api.pipeline.RenderPipeline;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.renderer.state.gui.GuiElementRenderState;
@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 // the same element, which draws as one (the round minimap's clipped shapes).
 // uvs: u0 v0 u1 v1 u2 v2 u3 v3, matching the corners, or null for untextured pipelines.
 public record QuadElement(
-	RenderPipeline pipeline,
+	GuiPipeline pipeline,
 	TextureSetup textureSetup,
 	Matrix3x2f pose,
 	float[] corners,
@@ -25,7 +25,7 @@ public record QuadElement(
 	@Nullable ScreenRectangle bounds
 ) implements GuiElementRenderState {
 	public static QuadElement of(
-		RenderPipeline pipeline, TextureSetup textures, Matrix3x2f pose, float[] corners, float @Nullable [] uvs, int color,
+		GuiPipeline pipeline, TextureSetup textures, Matrix3x2f pose, float[] corners, float @Nullable [] uvs, int color,
 		@Nullable ScreenRectangle scissor
 	) {
 		float minX = Float.MAX_VALUE;
@@ -48,7 +48,7 @@ public record QuadElement(
 	}
 
 	public static QuadElement rect(
-		RenderPipeline pipeline, TextureSetup textures, Matrix3x2f pose, float x0, float y0, float x1, float y1,
+		GuiPipeline pipeline, TextureSetup textures, Matrix3x2f pose, float x0, float y0, float x1, float y1,
 		float u0, float v0, float u1, float v1, int color, @Nullable ScreenRectangle scissor
 	) {
 		return of(

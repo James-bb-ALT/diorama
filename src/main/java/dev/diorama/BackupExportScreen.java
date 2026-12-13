@@ -194,8 +194,8 @@ public final class BackupExportScreen extends Screen {
 			Checkbox box = this.boxes.get(i);
 			int y = this.boxYs.get(i) - this.scroll * PITCH;
 			box.setY(y);
-			box.visible = y >= TOP + 14 && y + 20 <= this.contentBottom;
-			box.active = box.visible;
+			box.setVisible(y >= TOP + 14 && y + 20 <= this.contentBottom);
+			box.active = box.isVisible();
 		}
 	}
 
@@ -305,11 +305,11 @@ public final class BackupExportScreen extends Screen {
 	public static volatile @Nullable Path lastExported;
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
+	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		//? if <1.21 {
 		/*this.renderBackground(graphics);
 		*///?}
-		super.extractRenderState(graphics, mouseX, mouseY, a);
+		super.extractRenderState(graphics);
 		int left = this.left();
 		graphics.centeredText(this.font, this.title, this.width / 2, 8, 0xFFFFFFFF);
 		graphics.text(this.font, Component.translatable("diorama.backup.maps"), left, TOP, LABEL, true);

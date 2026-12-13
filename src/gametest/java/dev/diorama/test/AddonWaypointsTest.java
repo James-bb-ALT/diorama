@@ -1157,7 +1157,7 @@ final class AddonWaypointsTest {
 		String delete = net.minecraft.network.chat.Component.translatable("diorama.waypoint.delete").getString();
 		DioramaClientTest.clickAt(context, context.computeOnClient(mc -> {
 			for (var child : mc.gui.screen().children()) {
-				if (child instanceof net.minecraft.client.gui.components.Button button && button.visible && button.getMessage().getString().equals(delete)) {
+				if (child instanceof net.minecraft.client.gui.components.Button button && button.isVisible() && button.getMessage().getString().equals(delete)) {
 					return button;
 				}
 			}
@@ -1170,7 +1170,7 @@ final class AddonWaypointsTest {
 	private static net.minecraft.client.gui.components.@org.jspecify.annotations.Nullable Button confirmButton(net.minecraft.client.gui.screens.Screen screen) {
 		String once = net.minecraft.network.chat.Component.translatable("diorama.menu.delete_confirm").getString();
 		for (var child : screen.children()) {
-			if (child instanceof net.minecraft.client.gui.components.Button button && button.visible && button.getMessage().getString().startsWith(once)) {
+			if (child instanceof net.minecraft.client.gui.components.Button button && button.isVisible() && button.getMessage().getString().startsWith(once)) {
 				return button;
 			}
 		}
@@ -1926,7 +1926,7 @@ final class AddonWaypointsTest {
 	private static net.minecraft.client.gui.components.Button rowButton(net.minecraft.client.gui.screens.Screen screen, String key, int rowY) {
 		String label = net.minecraft.network.chat.Component.translatable(key).getString();
 		for (var child : screen.children()) {
-			if (child instanceof net.minecraft.client.gui.components.Button button && button.visible && button.getMessage().getString().equals(label)
+			if (child instanceof net.minecraft.client.gui.components.Button button && button.isVisible() && button.getMessage().getString().equals(label)
 				&& Math.abs(button.getY() + button.getHeight() / 2 - rowY) < 12) {
 				return button;
 			}

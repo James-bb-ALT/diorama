@@ -41,7 +41,12 @@ final class SeenBiomesTest {
 			int z = 18;
 			int y = surface(server, x, z) - 1;
 			BlockPos spot = new BlockPos(x, y, z);
-			String key = server.computeOnServer(s -> s.overworld().getNoiseBiome(x >> 2, y >> 2, z >> 2).unwrapKey().orElseThrow().identifier().toLanguageKey("biome"));
+			//? if >=26.4 {
+			// From 26.4 the world keeps a biome per block, and the map keeps the cell's middle one.
+			String key = server.computeOnServer(s -> s.overworld().getBiome(x, y, z).unwrapKey().orElseThrow().identifier().toLanguageKey("biome"));
+			//?} else {
+			/*String key = server.computeOnServer(s -> s.overworld().getNoiseBiome(x >> 2, y >> 2, z >> 2).unwrapKey().orElseThrow().identifier().toLanguageKey("biome"));
+			*///?}
 			try (TestDedicatedServerConnection connection = server.connect()) {
 				teleport(server, x, z);
 				waitForMap(context);
