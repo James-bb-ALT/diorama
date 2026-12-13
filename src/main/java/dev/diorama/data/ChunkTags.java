@@ -44,6 +44,9 @@ public final class ChunkTags {
 	private final boolean withLight;
 	private final Codec<PalettedContainer<BlockState>> blockStates;
 	private final Codec<PalettedContainerRO<Holder<Biome>>> biomes;
+	//? if >=26.4 {
+	private final Codec<PalettedContainerRO<Holder<Biome>>> noiseBiomes;
+	//?}
 	private final int heightBits;
 
 	/** What a chunk's save says about it without reading its blocks. */
@@ -72,6 +75,9 @@ public final class ChunkTags {
 		//?}
 		this.biomes = PalettedContainer.codecRO(registry.asHolderIdMap(), registry.holderByNameCodec(), PalettedContainer.Strategy.SECTION_BIOMES, plains);
 		*///?}
+		//? if >=26.4 {
+		this.noiseBiomes = level.palettedContainerFactory().noiseBiomeContainerCodec();
+		//?}
 		this.heightBits = Mth.ceillog2(level.getHeight() + 1);
 	}
 
@@ -129,12 +135,42 @@ public final class ChunkTags {
 			CompoundTag section = Nbt.compound(sections, s);
 			int i = Nbt.sectionY(section) - minSection;
 			if (i >= 0 && i < count) {
+				//? if >=26.4 {
+				if (!section.contains("biomes") && section.contains("noise_biomes")) {
+					biomes[i] = this.fromNoise(Nbt.compound(section, "noise_biomes"));
+					continue;
+				}
+				//?}
 				biomes[i] = this.biomes.parse(NbtOps.INSTANCE, Nbt.compound(section, "biomes")).resultOrPartial(e -> {
 				}).orElse(null);
 			}
 		}
 		return biomes;
 	}
+
+	//? if >=26.4 {
+	/**
+	 * A section's biomes from its 4-block cells. A chunk saved before 26.4 keeps only those, as
+	 * {@code noise_biomes}, until the game next loads it and works out a biome for each block, with
+	 * the cell edges fuzzed; until then each block takes its own cell's biome.
+	 */
+	private @Nullable PalettedContainerRO<Holder<Biome>> fromNoise(CompoundTag noiseTag) {
+		PalettedContainerRO<Holder<Biome>> cells = this.noiseBiomes.parse(NbtOps.INSTANCE, noiseTag).resultOrPartial(e -> {
+		}).orElse(null);
+		if (cells == null) {
+			return null;
+		}
+		PalettedContainer<Holder<Biome>> blocks = this.level.palettedContainerFactory().createForBiomes();
+		for (int y = 0; y < 16; y++) {
+			for (int z = 0; z < 16; z++) {
+				for (int x = 0; x < 16; x++) {
+					blocks.getAndSetUnchecked(x, y, z, cells.get(x >> 2, y >> 2, z >> 2));
+				}
+			}
+		}
+		return blocks;
+	}
+	//?}
 
 	/** A saved section's blocks, or null if it has none or they can't be read. */
 	public @Nullable PalettedContainer<BlockState> blockStates(CompoundTag section) {
@@ -224,7 +260,7 @@ public final class ChunkTags {
 	 */
 	public static boolean finished(CompoundTag tag) {
 		String status = Nbt.string(tag, STATUS);
-		if ("empty".equals(status) || "minecraft:empty".equals(status)) {
+		if (waiting(status)) {
 			status = Nbt.string(Nbt.compound(tag, RETROGEN), "target_status");
 			return status.endsWith("heightmaps") || status.endsWith("initialize_light") || status.endsWith("light") || status.endsWith("spawn") || status.endsWith("full");
 		}
@@ -238,10 +274,26 @@ public final class ChunkTags {
 	 */
 	public static boolean hasBiomes(CompoundTag tag) {
 		String status = Nbt.string(tag, STATUS);
-		if ("empty".equals(status) || "minecraft:empty".equals(status)) {
+		if (waiting(status)) {
 			return !Nbt.string(Nbt.compound(tag, RETROGEN), "target_status").isEmpty();
 		}
 		return !status.isEmpty() && !status.endsWith("structure_starts") && !status.endsWith("structure_references");
+	}
+
+	/**
+	 * Whether a chunk's status is where an upgraded chunk waits for the game to redo some steps,
+	 * whose retrogen then says what it really reached: {@code empty} for one from before 1.18, and
+	 * from 26.4 {@code noise_biomes} for every chunk saved before 26.4 (see {@link #fromNoise}).
+	 */
+	private static boolean waiting(String status) {
+		if ("empty".equals(status) || "minecraft:empty".equals(status)) {
+			return true;
+		}
+		//? if >=26.4 {
+		return status.equals("noise_biomes") || status.equals("minecraft:noise_biomes");
+		//?} else {
+		/*return false;
+		*///?}
 	}
 
 	private static @Nullable DataLayer light(CompoundTag section, String name) {

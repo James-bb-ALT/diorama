@@ -689,7 +689,11 @@ public final class ChunkSnapshot {
 	 */
 	public @Nullable Holder<Biome> knownNoiseBiome(int quartX, int quartY, int quartZ) {
 		//? if >=26.4 {
-		// From 26.4 the game keeps a biome for each block, already fuzzed: a cell's is its middle block's.
+		// From 26.4 the game keeps a biome for each block, already fuzzed: a cell's is its middle
+		// block's, taken in the world, so a turned view's cell is the same one.
+		if (this.base != null) {
+			return this.base.knownNoiseBiome(this.facing.worldBlockX(quartX, quartZ), quartY, this.facing.worldBlockZ(quartX, quartZ));
+		}
 		return this.knownBiome((quartX << 2) + 2, (quartY << 2) + 2, (quartZ << 2) + 2);
 		//?} else {
 		/*if (this.base != null) {
