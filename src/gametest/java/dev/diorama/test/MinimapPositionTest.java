@@ -446,7 +446,8 @@ final class MinimapPositionTest {
 		});
 		expectIcon(context, centeredBare, centered, under[0] - 24, under[1] + 4, "the first beneficial icon under the centered minimap");
 		expectIcon(context, centeredBare, centered, under[0] - 24, under[1] + 30, "the harmful icon under the centered minimap");
-		// Kept by the bottom-right corner, 80 up, enlarged: it grows up as far as the screen lets it, effects or not.
+		// Kept by the bottom-right corner, 80 up, enlarged: it grows up to its full size, past where
+		// two rows of icons used to stop it.
 		context.runOnClient(mc -> {
 			Settings s = Settings.get();
 			s.minimapCentered = false;
@@ -459,8 +460,8 @@ final class MinimapPositionTest {
 		context.runOnClient(mc -> {
 			int[] box = shown(mc, "enlarged from the bottom with effects");
 			int height = mc.getWindow().getGuiScaledHeight();
-			if (box[1] != MARGIN || box[1] + box[3] != height - 80 || box[2] <= 96) {
-				throw new AssertionError("Enlarged from 80 above the bottom, the minimap should grow up to the top edge's margin, got " + Arrays.toString(box));
+			if (box[2] != 192 || box[1] >= MARGIN + 52 || box[1] + box[3] != height - 80) {
+				throw new AssertionError("Enlarged from 80 above the bottom, the minimap should grow up to 192 past the effect icons' rows, got " + Arrays.toString(box));
 			}
 		});
 		context.takeScreenshot("minimap-position-21-effects-enlarged-from-bottom");
