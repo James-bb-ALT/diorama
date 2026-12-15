@@ -63,11 +63,20 @@ final class BossBarTest {
 			context.takeScreenshot("boss-bars-04-corner");
 			expectTop(context, wrong, MARGIN, "in the top-right corner beside three boss bars");
 			// With effects it still stays: their icons would be over the bars beside it, so they go under it.
-			world.getServer().runCommand("effect give @a haste 60 0 true");
-			world.getServer().runCommand("effect give @a weakness 60 0 true");
+			java.nio.file.Path bare = context.takeScreenshot("boss-bars-04-corner-no-effects");
+			MinimapPositionTest.giveEffects(world, "haste", "weakness");
 			context.waitTicks(10);
-			context.takeScreenshot("boss-bars-04-corner-effects");
+			java.nio.file.Path withEffects = context.takeScreenshot("boss-bars-04-corner-effects");
 			expectTop(context, wrong, MARGIN, "in the top-right corner beside three boss bars, with two effects");
+			int[] under = context.computeOnClient(mc -> {
+				int[] c = MinimapHud.covered();
+				return new int[] {Math.max(c[2], c[6]), Math.max(c[3], c[7])};
+			});
+			try {
+				MinimapPositionTest.expectIcon(context, bare, withEffects, under[0] - 24, under[1] + 4, "the beneficial icon under the minimap beside three boss bars");
+			} catch (AssertionError e) {
+				wrong.add(e.getMessage());
+			}
 			world.getServer().runCommand("effect clear @a");
 
 			// From the left: up against the bars' end it stays, ten pixels over it it moves down.

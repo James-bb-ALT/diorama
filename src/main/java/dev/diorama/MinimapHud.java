@@ -592,6 +592,7 @@ public final class MinimapHud implements HudElement {
 	 * where the game puts them. Over it, they move left along the top until they're beside it, as
 	 * JourneyMap moves them; where that's past the screen's left edge or over the boss bars, which
 	 * reach down to {@code bossBars}, they go under its lines instead, lined up with its right edge.
+	 * On a screen too short for that, they stay beside it, below the boss bars.
 	 */
 	static int[] effectIconsShift(int[] counts, int width, int height, int top, int[] covered, int bossBars) {
 		int[][] rows = new int[2][];
@@ -617,17 +618,11 @@ public final class MinimapHud implements HudElement {
 		int bandTop = rows[0] != null ? rows[0][1] : rows[1][1];
 		int bandBottom = rows[1] != null ? rows[1][3] : rows[0][3];
 		int left = Math.min(rows[0] != null ? rows[0][0] : width, rows[1] != null ? rows[1][0] : width);
-		// Beside it: left of whatever of it is level with the rows.
-		int edge = width;
-		for (int[] box : boxes) {
-			if (box[1] < bandBottom && box[3] > bandTop) {
-				edge = Math.min(edge, box[0]);
-			}
-		}
-		int besideX = edge - EFFECT_GAP - (width - 1);
+		// Beside it, along the top.
+		int besideX = beside(boxes, bandTop, bandBottom, width);
 		boolean besideFits = left + besideX >= 1;
-		boolean overBars = bossBars > 0 && hits(rows, besideX, 0, new int[] {width / 2 - BOSS_BAR_HALF_WIDTH, 0, width / 2 + BOSS_BAR_HALF_WIDTH, bossBars});
-		if (besideFits && !overBars) {
+		int[] bars = {width / 2 - BOSS_BAR_HALF_WIDTH, 0, width / 2 + BOSS_BAR_HALF_WIDTH, bossBars};
+		if (besideFits && (bossBars <= 0 || !hits(rows, besideX, 0, bars))) {
 			return new int[] {besideX, 0};
 		}
 		// Under it, the first row just below its lines.
@@ -642,7 +637,29 @@ public final class MinimapHud implements HudElement {
 		if (left + underX >= 1 && bandBottom + underY <= height - 1) {
 			return new int[] {underX, underY};
 		}
-		return besideFits ? new int[] {besideX, 0} : new int[2];
+		// No room under it either, on a short screen: beside it still, below the boss bars.
+		int belowBars = bossBars > 0 ? Math.max(0, bossBars + EFFECT_GAP - bandTop) : 0;
+		int lowerX = beside(boxes, bandTop + belowBars, bandBottom + belowBars, width);
+		if (left + lowerX >= 1 && bandBottom + belowBars <= height - 1) {
+			return new int[] {lowerX, belowBars};
+		}
+		// Enlarged on a small screen with a long row: as far left as the screen goes, so as few
+		// as can be are under it.
+		return new int[] {Math.min(1 - left, 0), 0};
+	}
+
+	/**
+	 * How far to move icons in the top-right corner left to be beside whatever of the minimap is
+	 * level with rows from {@code bandTop} to {@code bandBottom}.
+	 */
+	private static int beside(int[][] boxes, int bandTop, int bandBottom, int width) {
+		int edge = width;
+		for (int[] box : boxes) {
+			if (box[1] < bandBottom && box[3] > bandTop) {
+				edge = Math.min(edge, box[0]);
+			}
+		}
+		return Math.min(0, edge - EFFECT_GAP - (width - 1));
 	}
 
 	/** Whether any of the rows of icons, moved by {@code dx} and {@code dy}, is over {@code box}. */
@@ -657,7 +674,8 @@ public final class MinimapHud implements HudElement {
 
 	/**
 	 * How many status effect icons vanilla draws in each of its rows in the top-right corner,
-	 * beneficial then harmful, each row from the right edge in.
+	 * beneficial then harmful, each row from the right edge in. NeoForge and Forge also leave out
+	 * the ones a mod's effect says not to show there.
 	 */
 	private static int[] effectCounts(LocalPlayer player) {
 		int beneficial = 0;
@@ -666,6 +684,15 @@ public final class MinimapHud implements HudElement {
 			if (!effect.showIcon()) {
 				continue;
 			}
+			//? if neoforge {
+			/*if (!net.neoforged.neoforge.client.extensions.common.IClientMobEffectExtensions.of(effect).isVisibleInGui(effect)) {
+				continue;
+			}
+			*///?} else if forge {
+			/*if (!net.minecraftforge.client.extensions.common.IClientMobEffectExtensions.of(effect).isVisibleInGui(effect)) {
+				continue;
+			}
+			*///?}
 			if (effect.getEffect().value().isBeneficial()) {
 				beneficial++;
 			} else {

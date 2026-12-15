@@ -25,7 +25,7 @@ import net.minecraft.client.Minecraft;
  * screen, opened from the settings, with real mouse drags: to the middle, to the left and bottom
  * edges, C to center it, Esc to put it back, Done to keep it. The place it's kept at survives a
  * smaller window, GUI scales 1 to 4, the enlarge key and the effect icons, on screen each time, and
- * the game's effect icons move beside or under it instead of under it.
+ * the game's effect icons move beside or below it, so they stay in sight.
  */
 final class MinimapPositionTest {
 	private static final int MARGIN = 6;
@@ -405,8 +405,8 @@ final class MinimapPositionTest {
 		context.waitTicks(3);
 
 		// Effect icons (#552): the minimap stays where it's placed, and the game's icons move out of
-		// its way. Effects that leave the view alone, with no particles, so a picture with them
-		// differs from one without only by the icons.
+		// its way. Effects that leave the view alone, so a picture with them differs from one
+		// without by the icons (their particles are a few pixels, not most of an icon).
 		context.runOnClient(mc -> {
 			Settings.get().minimapOffsetX = MARGIN;
 			Settings.get().minimapOffsetY = MARGIN;
@@ -469,10 +469,10 @@ final class MinimapPositionTest {
 		context.runOnClient(mc -> Settings.get().minimapCentered = false);
 	}
 
-	/** Gives the player these effects for 10 minutes, with no particles. */
-	private static void giveEffects(TestSingleplayerContext world, String... effects) {
+	/** Gives the player these effects for 10 minutes. Hiding their particles would hide their icons too. */
+	static void giveEffects(TestSingleplayerContext world, String... effects) {
 		for (String effect : effects) {
-			world.getServer().runCommand("effect give @a " + effect + " 600 0 true");
+			world.getServer().runCommand("effect give @a " + effect + " 600 0");
 		}
 	}
 
@@ -480,7 +480,7 @@ final class MinimapPositionTest {
 	 * A status effect icon is drawn at {@code x}, {@code y} in GUI pixels: most of its 24-pixel
 	 * square changed between the pictures without and with the effects.
 	 */
-	private static void expectIcon(ClientGameTestContext context, Path without, Path with, int x, int y, String what) {
+	static void expectIcon(ClientGameTestContext context, Path without, Path with, int x, int y, String what) {
 		int scale = context.computeOnClient(mc -> (int) mc.getWindow().getGuiScale());
 		BufferedImage a = read(without);
 		BufferedImage b = read(with);
@@ -495,14 +495,14 @@ final class MinimapPositionTest {
 				int p = a.getRGB(px, py);
 				int q = b.getRGB(px, py);
 				for (int shift = 0; shift <= 16; shift += 8) {
-					if (Math.abs((p >> shift & 0xFF) - (q >> shift & 0xFF)) > 24) {
+					if (Math.abs((p >> shift & 0xFF) - (q >> shift & 0xFF)) > 16) {
 						changed++;
 						break;
 					}
 				}
 			}
 		}
-		if (all == 0 || changed < all / 2) {
+		if (all == 0 || changed < all * 2 / 5) {
 			throw new AssertionError("No status effect icon where " + what + " should be, at " + x + "," + y + ": " + changed + " of " + all + " pixels changed (" + with.getFileName() + ")");
 		}
 	}

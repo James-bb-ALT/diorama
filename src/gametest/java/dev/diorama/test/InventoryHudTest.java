@@ -24,11 +24,14 @@ final class InventoryHudTest {
 			s.save();
 		});
 		context.runOnClient(mc -> potionHud(false));
-		world.getServer().runCommand("effect give @a speed 60 0");
-		world.getServer().runCommand("effect give @a weakness 60 0");
+		context.waitTicks(5);
+		java.nio.file.Path bare = context.takeScreenshot("inventory-hud-00-no-effects");
+		MinimapPositionTest.giveEffects(world, "haste", "weakness");
 		context.waitTicks(20);
 		expectInCorner(context, "with the game's own effect icons");
-		context.takeScreenshot("inventory-hud-01-game-icons");
+		java.nio.file.Path game = context.takeScreenshot("inventory-hud-01-game-icons");
+		int frameLeft = context.computeOnClient(mc -> MinimapHud.covered()[0]);
+		MinimapPositionTest.expectIcon(context, bare, game, frameLeft - 28, 1, "the game's beneficial icon beside the minimap");
 		context.runOnClient(mc -> potionHud(true));
 		context.waitTicks(20);
 		expectInCorner(context, "with Inventory HUD+'s effect icons");
