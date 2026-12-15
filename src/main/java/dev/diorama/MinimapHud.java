@@ -648,8 +648,8 @@ public final class MinimapHud implements HudElement {
 			return new int[] {lowerX, belowBars};
 		}
 		// Enlarged on a small screen with a long row: as far left as the screen goes, so as few
-		// as can be are under it.
-		return new int[] {Math.min(1 - left, 0), 0};
+		// as can be are under it, and below the boss bars where that fits.
+		return new int[] {Math.min(1 - left, 0), bandBottom + belowBars <= height - 1 ? belowBars : 0};
 	}
 
 	/**
