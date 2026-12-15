@@ -8,10 +8,12 @@ import dev.diorama.MinimapHud;
 import dev.diorama.MinimapPositionScreen;
 import dev.diorama.Settings;
 import dev.diorama.SettingsScreen;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Locale;
+import javax.imageio.ImageIO;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.Minecraft;
@@ -19,10 +21,11 @@ import net.minecraft.client.Minecraft;
 /**
  * The minimap put anywhere on screen (#54). First, a settings file from 0.9.0, with no position
  * but its corner, puts the minimap where 0.9.0 drew it in each corner, at two sizes and two window
- * sizes, enlarged and under status effect icons. Then the position screen, opened from the
- * settings, with real mouse drags: to the middle, to the left and bottom edges, C to center it, Esc
- * to put it back, Done to keep it. The place it's kept at survives a smaller window, GUI scales 1 to
- * 4, the enlarge key and the effect icons, on screen each time.
+ * sizes, enlarged, and with status effects, which no longer move it (#552). Then the position
+ * screen, opened from the settings, with real mouse drags: to the middle, to the left and bottom
+ * edges, C to center it, Esc to put it back, Done to keep it. The place it's kept at survives a
+ * smaller window, GUI scales 1 to 4, the enlarge key and the effect icons, on screen each time, and
+ * the game's effect icons move beside or below it, so they stay in sight.
  */
 final class MinimapPositionTest {
 	private static final int MARGIN = 6;
@@ -80,7 +83,7 @@ final class MinimapPositionTest {
 				for (Settings.Corner corner : Settings.Corner.values()) {
 					loadOldFile(context, corner, size);
 					context.waitTicks(3);
-					expectOldPlace(context, corner, size, new int[] {0, 0}, "a 0.9.0 file in the " + corner + " corner at size " + size + " on a " + window[0] + "x" + window[1] + " window");
+					expectOldPlace(context, corner, size, "a 0.9.0 file in the " + corner + " corner at size " + size + " on a " + window[0] + "x" + window[1] + " window");
 					if (size == 96 && window[0] == 1600) {
 						context.takeScreenshot("minimap-position-01-upgrade-" + corner.name().toLowerCase(Locale.ROOT));
 					}
@@ -90,22 +93,23 @@ final class MinimapPositionTest {
 		}
 		context.getInput().resizeWindow(1600, 900);
 		context.waitTicks(3);
-		// Enlarged, and below the effect icons, as 0.9.0 drew it.
+		// Enlarged, as 0.9.0 drew it.
 		context.getInput().holdKey(DioramaClient.ENLARGE_MINIMAP);
 		for (Settings.Corner corner : Settings.Corner.values()) {
 			loadOldFile(context, corner, 96);
 			context.waitTicks(3);
-			expectOldPlace(context, corner, 192, new int[] {0, 0}, "a 0.9.0 file in the " + corner + " corner, enlarged");
+			expectOldPlace(context, corner, 192, "a 0.9.0 file in the " + corner + " corner, enlarged");
 			checked++;
 		}
 		context.getInput().releaseKey(DioramaClient.ENLARGE_MINIMAP);
+		// 0.9.0 moved it below the effect icons; now it stays where it would be without them.
 		world.getServer().runCommand("effect give @a speed 600 0");
 		world.getServer().runCommand("effect give @a weakness 600 0");
 		context.waitTicks(10);
 		for (Settings.Corner corner : Settings.Corner.values()) {
 			loadOldFile(context, corner, 96);
 			context.waitTicks(3);
-			expectOldPlace(context, corner, 96, new int[] {1, 1}, "a 0.9.0 file in the " + corner + " corner with two status effects");
+			expectOldPlace(context, corner, 96, "a 0.9.0 file in the " + corner + " corner with two status effects");
 			checked++;
 		}
 		context.takeScreenshot("minimap-position-01-upgrade-effects-bottom_left");
@@ -139,27 +143,26 @@ final class MinimapPositionTest {
 		});
 	}
 
-	/** Where 0.9.0's MinimapHud put the minimap: x, y, size. */
-	private static int[] oldPlace(Settings.Corner corner, int wanted, int width, int height, int infoHeight, int[] effects) {
+	/** Where 0.9.0's MinimapHud put the minimap with no status effects: x, y, size. */
+	private static int[] oldPlace(Settings.Corner corner, int wanted, int width, int height, int infoHeight) {
 		boolean right = corner == Settings.Corner.TOP_RIGHT || corner == Settings.Corner.BOTTOM_RIGHT;
 		boolean top = corner == Settings.Corner.TOP_RIGHT || corner == Settings.Corner.TOP_LEFT;
-		int rows = top && right ? effects[1] > 0 ? 52 : effects[0] > 0 ? 26 : 0 : 0;
 		int fitted = wanted;
 		if (top) {
-			fitted = Math.min(fitted, height - MARGIN - rows - infoHeight - MARGIN - 4);
+			fitted = Math.min(fitted, height - MARGIN - infoHeight - MARGIN - 4);
 			fitted = Math.min(fitted, width - 2 * MARGIN - 4);
 		} else {
 			fitted = Math.min(fitted, width / 2 - 91 - 2 * MARGIN - 4);
 			fitted = Math.min(fitted, height - infoHeight - 2 * MARGIN);
 		}
 		int size = Math.max(64, Math.min(wanted, fitted));
-		return new int[] {right ? width - size - MARGIN : MARGIN, top ? MARGIN + rows : height - size - MARGIN - infoHeight, size};
+		return new int[] {right ? width - size - MARGIN : MARGIN, top ? MARGIN : height - size - MARGIN - infoHeight, size};
 	}
 
-	private static void expectOldPlace(ClientGameTestContext context, Settings.Corner corner, int wanted, int[] effects, String what) {
+	private static void expectOldPlace(ClientGameTestContext context, Settings.Corner corner, int wanted, String what) {
 		context.runOnClient(mc -> {
 			int[] box = shown(mc, what);
-			int[] old = oldPlace(corner, wanted, mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight(), box[3] - box[2], effects);
+			int[] old = oldPlace(corner, wanted, mc.getWindow().getGuiScaledWidth(), mc.getWindow().getGuiScaledHeight(), box[3] - box[2]);
 			if (box[0] != old[0] || box[1] != old[1] || box[2] != old[2]) {
 				throw new AssertionError(what + " drew the minimap at " + Arrays.toString(box) + "; 0.9.0 drew it at x, y, size " + Arrays.toString(old));
 			}
@@ -401,39 +404,50 @@ final class MinimapPositionTest {
 		context.getInput().releaseKey(DioramaClient.ENLARGE_MINIMAP);
 		context.waitTicks(3);
 
-		// Effect icons: the minimap at the top moves below the rows it would be over, and only those.
-		context.runOnClient(mc -> Settings.get().minimapOffsetY = MARGIN);
-		world.getServer().runCommand("effect give @a speed 600 0");
-		world.getServer().runCommand("effect give @a weakness 600 0");
+		// Effect icons (#552): the minimap stays where it's placed, and the game's icons move out of
+		// its way. Effects that leave the view alone, so a picture with them differs from one
+		// without by the icons (their particles are a few pixels, not most of an icon).
+		context.runOnClient(mc -> {
+			Settings.get().minimapOffsetX = MARGIN;
+			Settings.get().minimapOffsetY = MARGIN;
+		});
+		context.waitTicks(5);
+		Path cornerBare = context.takeScreenshot("minimap-position-15-corner-no-effects");
+		giveEffects(world, "haste", "weakness");
 		context.waitTicks(10);
-		// One icon in each row reaches 25 in from the right; 40 in, the minimap is beside them.
-		expectTop(context, MARGIN, "40 in from the right with one icon in each row");
-		context.takeScreenshot("minimap-position-15-effects-beside");
-		// In the corner it's under both rows, as in 0.9.0.
-		context.runOnClient(mc -> Settings.get().minimapOffsetX = MARGIN);
-		context.waitTicks(3);
-		expectTop(context, MARGIN + 52, "in the corner with one icon in each row");
-		context.takeScreenshot("minimap-position-16-effects-corner");
-		// Three beneficial icons reach 75 in: under that row only.
+		// In the corner, where the game draws them, they slide left along the top until they're beside it.
+		expectTop(context, MARGIN, "in the corner with one icon in each row");
+		Path corner = context.takeScreenshot("minimap-position-16-effects-corner");
+		int[] frame = context.computeOnClient(mc -> MinimapHud.covered());
+		expectIcon(context, cornerBare, corner, frame[0] - 28, 1, "the beneficial icon beside the minimap in the corner");
+		expectIcon(context, cornerBare, corner, frame[0] - 28, 27, "the harmful icon beside the minimap in the corner");
+		// 40 in, one icon in each row is clear of it, where the game puts it.
 		context.runOnClient(mc -> Settings.get().minimapOffsetX = kept[0]);
-		world.getServer().runCommand("effect give @a haste 600 0");
-		world.getServer().runCommand("effect give @a strength 600 0");
-		context.waitTicks(10);
-		expectTop(context, MARGIN + 26, "40 in from the right under three beneficial icons");
-		context.takeScreenshot("minimap-position-17-effects-long-row");
-		// Centered, far from them, it stays up, until the row reaches the middle of the screen.
-		context.runOnClient(mc -> Settings.get().minimapCentered = true);
 		context.waitTicks(3);
-		expectTop(context, MARGIN, "centered, away from three beneficial icons");
-		context.takeScreenshot("minimap-position-18-effects-centered");
-		for (String effect : new String[] {"jump_boost", "regeneration", "resistance", "fire_resistance", "water_breathing", "night_vision", "absorption"}) {
-			world.getServer().runCommand("effect give @a " + effect + " 600 0");
-		}
+		expectTop(context, MARGIN, "40 in from the right with one icon in each row");
+		context.takeScreenshot("minimap-position-17-effects-clear");
+		// Three beneficial icons reach 75 in, under it: they move beside it.
+		giveEffects(world, "strength", "jump_boost");
 		context.waitTicks(10);
-		expectTop(context, MARGIN + 26, "centered under ten beneficial icons");
-		context.takeScreenshot("minimap-position-19-effects-centered-reaching");
-		// Kept by the bottom-right corner, 80 up, enlarged: it grows up only as far as the icons.
-		world.getServer().runCommand("effect give @a weakness 600 0");
+		expectTop(context, MARGIN, "40 in from the right with three beneficial icons");
+		context.takeScreenshot("minimap-position-18-effects-long-row");
+		// Centered, ten beneficial icons reach under it and have no room left of it: they go under its lines.
+		world.getServer().runCommand("effect clear @a");
+		context.runOnClient(mc -> Settings.get().minimapCentered = true);
+		context.waitTicks(5);
+		Path centeredBare = context.takeScreenshot("minimap-position-19-centered-no-effects");
+		giveEffects(world, "haste", "strength", "jump_boost", "regeneration", "resistance", "fire_resistance", "water_breathing", "absorption", "health_boost", "luck", "weakness");
+		context.waitTicks(10);
+		expectTop(context, MARGIN, "centered with ten beneficial icons");
+		Path centered = context.takeScreenshot("minimap-position-20-effects-centered-under");
+		int[] under = context.computeOnClient(mc -> {
+			int[] c = MinimapHud.covered();
+			return new int[] {Math.max(c[2], c[6]), Math.max(c[3], c[7])};
+		});
+		expectIcon(context, centeredBare, centered, under[0] - 24, under[1] + 4, "the first beneficial icon under the centered minimap");
+		expectIcon(context, centeredBare, centered, under[0] - 24, under[1] + 30, "the harmful icon under the centered minimap");
+		// Kept by the bottom-right corner, 80 up, enlarged: it grows up to its full size, past where
+		// two rows of icons used to stop it.
 		context.runOnClient(mc -> {
 			Settings s = Settings.get();
 			s.minimapCentered = false;
@@ -444,16 +458,62 @@ final class MinimapPositionTest {
 		context.getInput().holdKey(DioramaClient.ENLARGE_MINIMAP);
 		context.waitTicks(10);
 		context.runOnClient(mc -> {
-			int[] box = shown(mc, "enlarged from the bottom under effects");
+			int[] box = shown(mc, "enlarged from the bottom with effects");
 			int height = mc.getWindow().getGuiScaledHeight();
-			if (box[1] < MARGIN + 52 || box[1] + box[3] != height - 80 || box[2] <= 96) {
-				throw new AssertionError("Enlarged from 80 above the bottom, the minimap should grow up to below the effect icons, got " + Arrays.toString(box));
+			if (box[2] != 192 || box[1] >= MARGIN + 52 || box[1] + box[3] != height - 80) {
+				throw new AssertionError("Enlarged from 80 above the bottom, the minimap should grow up to 192 past the effect icons' rows, got " + Arrays.toString(box));
 			}
 		});
-		context.takeScreenshot("minimap-position-20-effects-enlarged-from-bottom");
+		context.takeScreenshot("minimap-position-21-effects-enlarged-from-bottom");
 		context.getInput().releaseKey(DioramaClient.ENLARGE_MINIMAP);
 		world.getServer().runCommand("effect clear @a");
 		context.runOnClient(mc -> Settings.get().minimapCentered = false);
+	}
+
+	/** Gives the player these effects for 10 minutes. Hiding their particles would hide their icons too. */
+	static void giveEffects(TestSingleplayerContext world, String... effects) {
+		for (String effect : effects) {
+			world.getServer().runCommand("effect give @a " + effect + " 600 0");
+		}
+	}
+
+	/**
+	 * A status effect icon is drawn at {@code x}, {@code y} in GUI pixels: most of its 24-pixel
+	 * square changed between the pictures without and with the effects.
+	 */
+	static void expectIcon(ClientGameTestContext context, Path without, Path with, int x, int y, String what) {
+		int scale = context.computeOnClient(mc -> (int) mc.getWindow().getGuiScale());
+		BufferedImage a = read(without);
+		BufferedImage b = read(with);
+		int changed = 0;
+		int all = 0;
+		for (int py = y * scale + 2; py < (y + 24) * scale - 2; py++) {
+			for (int px = x * scale + 2; px < (x + 24) * scale - 2; px++) {
+				if (px < 0 || py < 0 || px >= a.getWidth() || py >= a.getHeight()) {
+					continue;
+				}
+				all++;
+				int p = a.getRGB(px, py);
+				int q = b.getRGB(px, py);
+				for (int shift = 0; shift <= 16; shift += 8) {
+					if (Math.abs((p >> shift & 0xFF) - (q >> shift & 0xFF)) > 16) {
+						changed++;
+						break;
+					}
+				}
+			}
+		}
+		if (all == 0 || changed < all * 2 / 5) {
+			throw new AssertionError("No status effect icon where " + what + " should be, at " + x + "," + y + ": " + changed + " of " + all + " pixels changed (" + with.getFileName() + ")");
+		}
+	}
+
+	private static BufferedImage read(Path file) {
+		try {
+			return ImageIO.read(file.toFile());
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
 	}
 
 	private static void expectTop(ClientGameTestContext context, int y, String what) {

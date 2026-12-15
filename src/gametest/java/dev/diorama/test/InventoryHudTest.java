@@ -1,13 +1,15 @@
 package dev.diorama.test;
 
+import dev.diorama.MinimapHud;
 import dev.diorama.Settings;
+import java.util.Arrays;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 
 /**
  * With the real Inventory HUD+ installed (opt-in: {@code inventory-hud}): an effect of each kind,
- * first in the game's own icons in the top-right corner, where the minimap moves below them, then
- * with Inventory HUD+ drawing them on the left instead, where the minimap stays in the corner.
+ * first in the game's own icons, which move beside the minimap in the top-right corner, then with
+ * Inventory HUD+ drawing them on the left instead. The minimap stays in the corner both times.
  */
 final class InventoryHudTest {
 	private InventoryHudTest() {
@@ -22,15 +24,30 @@ final class InventoryHudTest {
 			s.save();
 		});
 		context.runOnClient(mc -> potionHud(false));
-		world.getServer().runCommand("effect give @a speed 60 0");
-		world.getServer().runCommand("effect give @a weakness 60 0");
+		context.waitTicks(5);
+		java.nio.file.Path bare = context.takeScreenshot("inventory-hud-00-no-effects");
+		MinimapPositionTest.giveEffects(world, "haste", "weakness");
 		context.waitTicks(20);
-		context.takeScreenshot("inventory-hud-01-game-icons");
+		expectInCorner(context, "with the game's own effect icons");
+		java.nio.file.Path game = context.takeScreenshot("inventory-hud-01-game-icons");
+		int frameLeft = context.computeOnClient(mc -> MinimapHud.covered()[0]);
+		MinimapPositionTest.expectIcon(context, bare, game, frameLeft - 28, 1, "the game's beneficial icon beside the minimap");
 		context.runOnClient(mc -> potionHud(true));
 		context.waitTicks(20);
+		expectInCorner(context, "with Inventory HUD+'s effect icons");
 		context.takeScreenshot("inventory-hud-02-icons-moved");
 		context.runOnClient(mc -> potionHud(false));
 		world.getServer().runCommand("effect clear @a");
+	}
+
+	private static void expectInCorner(ClientGameTestContext context, String what) {
+		context.runOnClient(mc -> {
+			int[] box = MinimapHud.shown();
+			int width = mc.getWindow().getGuiScaledWidth();
+			if (box == null || box[1] != MinimapHud.MARGIN || box[0] + box[2] != width - MinimapHud.MARGIN) {
+				throw new AssertionError("The minimap should stay in the top-right corner " + what + ", got " + Arrays.toString(box) + " on a " + width + " wide screen");
+			}
+		});
 	}
 
 	/** Inventory HUD+'s own potion HUD, which stops the game drawing its icons while it's on. */
