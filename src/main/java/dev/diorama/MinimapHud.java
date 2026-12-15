@@ -625,7 +625,7 @@ public final class MinimapHud implements HudElement {
 		if (besideFits && (bossBars <= 0 || !hits(rows, besideX, 0, bars))) {
 			return new int[] {besideX, 0};
 		}
-		// Under it, the first row just below its lines.
+		// Under it, the first row just below its lines, and below the boss bars where they reach that far.
 		int right = boxes[0][2];
 		int bottom = boxes[0][3];
 		for (int[] box : boxes) {
@@ -634,6 +634,10 @@ public final class MinimapHud implements HudElement {
 		}
 		int underX = right - (width - 1);
 		int underY = bottom + EFFECT_GAP - bandTop;
+		if (bossBars > 0 && hits(rows, underX, underY, bars)) {
+			// Many bars can reach down past a small minimap's lines.
+			underY = Math.max(underY, bossBars + EFFECT_GAP - bandTop);
+		}
 		if (left + underX >= 1 && bandBottom + underY <= height - 1) {
 			return new int[] {underX, underY};
 		}
