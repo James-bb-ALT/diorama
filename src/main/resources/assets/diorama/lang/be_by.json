@@ -129,7 +129,7 @@
     "diorama.export.saving": "захаванне выявы %s%%",
     "diorama.export.done": "Мапа захаваная як %s",
     "diorama.export.failed": "Не атрымалася захаваць мапу: %s",
-    "diorama.share.too_long": "Назва вымярэння указальніка занадта доўгая, каб падзяліцца ў чаце",
+    "diorama.share.too_long": "Назва вымярэння указальніка разам з прэфіксам у чаце занадта доўгая для аднаго радка чата",
     "diorama.radar_request.sent": "Сервер папрошаны паказаць вам %s на радары",
     "diorama.radar_request.sent_all": "Сервер папрошаны паказаць вам іншых гульцоў на радары",
     "diorama.radar_request.unsupported": "Гэты сервер не прымае запыты радара",

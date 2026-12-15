@@ -129,7 +129,7 @@
     "diorama.export.saving": "сохранение изображения %s%%",
     "diorama.export.done": "Карта сохранена как %s",
     "diorama.export.failed": "Не удалось сохранить карту: %s",
-    "diorama.share.too_long": "Название измерения этой точки слишком длинное для чата",
+    "diorama.share.too_long": "Название измерения этой точки вместе с префиксом в чате слишком длинное для одной строки чата",
     "diorama.radar_request.sent": "Сервер попросили показать вам %s на радаре",
     "diorama.radar_request.sent_all": "Сервер попросили показать вам других игроков на радаре",
     "diorama.radar_request.unsupported": "Этот сервер не принимает запросы радара",

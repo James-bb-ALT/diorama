@@ -129,7 +129,7 @@
 	"diorama.export.saving": "saving image %s%%",
 	"diorama.export.done": "Saved the map as %s",
 	"diorama.export.failed": "Couldn't save the map: %s",
-	"diorama.share.too_long": "This waypoint's dimension name is too long to share in chat",
+	"diorama.share.too_long": "This waypoint's dimension name and your chat prefix are too long to share in one chat line",
 	"diorama.radar_request.sent": "Asked the server to show you %s on the radar",
 	"diorama.radar_request.sent_all": "Asked the server to show you other players on the radar",
 	"diorama.radar_request.unsupported": "This server doesn't take radar requests",

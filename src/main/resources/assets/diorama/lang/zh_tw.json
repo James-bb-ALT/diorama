@@ -105,7 +105,7 @@
 	"diorama.waypoint.share": "在聊天中分享",
 	"diorama.waypoint.face": "朝向",
 	"diorama.waypoint.teleport": "傳送",
-	"diorama.share.too_long": "此路徑點的維度名稱過長，無法在聊天中分享",
+	"diorama.share.too_long": "此路徑點的維度名稱加上聊天前綴過長，無法在一行聊天中分享",
 	"diorama.radar_request.sent": "已請求伺服器在雷達上顯示 %s",
 	"diorama.radar_request.sent_all": "已請求伺服器在雷達上顯示其他玩家",
 	"diorama.radar_request.unsupported": "此伺服器不接受雷達請求",

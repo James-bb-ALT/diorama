@@ -55,9 +55,20 @@ final class ChatSharesTest {
 			throw new AssertionError("The [Add] link of " + text + " runs " + link);
 		}
 		String nameLink = linkAt(line.content(), "которым");
-		if (!link.equals(nameLink)) {
-			throw new AssertionError("The waypoint's name in " + text + " runs " + nameLink + ", not its [Add] link's " + link);
+		String addLink = linkAt(line.content(), "[Add]");
+		if (!link.equals(nameLink) || !link.equals(addLink)) {
+			throw new AssertionError("In " + text + " the name runs " + nameLink + " and [Add] runs " + addLink + ", not both " + link);
 		}
+		if (linkAt(line.content(), "AllF1RE") != null) {
+			throw new AssertionError("The sender's name in " + text + " got the waypoint's link");
+		}
+
+		// A server plugin's line in old formatting codes, one piece of text: gold before the code
+		// stays gold on the waypoint and after it.
+		world.getServer().runCommand("tellraw @a \"\u00A76[Global] Alice: xaero-waypoint:Mill:M:3:64:4:6:false:0:Internal-overworld-waypoints meet me there\"");
+		GuiMessage gold = waitForLine(context, "Mill (");
+		expect(gold.content().getString(), "\u00A76[Global] Alice: Mill (3, 64, 4, Overworld)\u00A76 meet me there [Add]");
+		expectColour(gold.content(), "Mill (", ChatFormatting.GOLD);
 
 		// A player's own line, with words after the code: from the Nether, with no height, which
 		// Xaero's writes as ~. The words stay after it.
@@ -97,6 +108,14 @@ final class ChatSharesTest {
 		WaypointShare.Shared back = WaypointShare.parse(journeyMap).orElseThrow(() -> new AssertionError("Couldn't read back " + journeyMap));
 		if (!back.equals(new WaypointShare.Shared("Mine: east, [2]", "", 5, -30, 6, 0x3DA5FF, "minecraft:the_nether"))) {
 			wrong.add(journeyMap + " was read back as " + back);
+		}
+		// Double quotes in a name can't be told from the ones around it: they go as single ones.
+		for (String quoted : new String[] {"\"Base", "\"Base\"", "Mine: \"east\""}) {
+			String sent = WaypointShare.message(new Waypoint(quoted, 1, 64, 2, "minecraft:overworld", 0xFF3DA5FF), Settings.ShareFormat.JOURNEYMAP, "").orElseThrow();
+			String read = WaypointShare.parse(sent).map(WaypointShare.Shared::name).orElse(null);
+			if (!quoted.replace('"', '\'').equals(read)) {
+				wrong.add(sent + " was read back as " + read);
+			}
 		}
 		expect(WaypointShare.message(new Waypoint("Base", 120, 64, -340, "minecraft:overworld", 0xFFFFC53D), Settings.ShareFormat.JOURNEYMAP, "!").orElseThrow(),
 			"![name:Base, x:120, y:64, z:-340, dim:minecraft:overworld, color:#ffc53d]");

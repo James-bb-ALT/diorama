@@ -132,14 +132,15 @@ public final class WaypointShare {
 	/**
 	 * The waypoint as JourneyMap writes one, which VoxelMap reads too and anyone can read:
 	 * {@code [name:Base, x:120, y:64, z:-340, dim:minecraft:overworld, color:#ffc53d]}. The name is
-	 * in quotes only when it has a colon, which JourneyMap reads only in quotes (its own quotes become
-	 * single ones there); its commas and brackets are VoxelMap's look-alikes, which VoxelMap and
-	 * Diorama read back. JourneyMap passes the colour over.
+	 * in quotes only when it has a colon, which JourneyMap reads only in quotes; its own double quotes
+	 * become single ones, as no reader can tell them from the quotes around it. Its commas and brackets
+	 * are VoxelMap's look-alikes, which VoxelMap and Diorama read back. JourneyMap passes the colour
+	 * over.
 	 */
 	private static Optional<String> bracketedLine(Waypoint waypoint, int room) {
 		String tail = ", x:" + waypoint.x + ", y:" + waypoint.y + ", z:" + waypoint.z + ", dim:" + waypoint.dimension
 			+ ", color:#" + String.format(Locale.ROOT, "%06x", waypoint.color & 0xFFFFFF) + "]";
-		String name = sharedName(waypoint).replace(',', '\uFE50').replace('[', '\u27E6').replace(']', '\u27E7');
+		String name = sharedName(waypoint).replace('"', '\'').replace(',', '\uFE50').replace('[', '\u27E6').replace(']', '\u27E7');
 		String written = bracketedName(name);
 		while ("[name:".length() + written.length() + tail.length() > room && name.length() > 1) {
 			name = cut(name, name.length() - 1).trim();
@@ -150,7 +151,7 @@ public final class WaypointShare {
 	}
 
 	private static String bracketedName(String name) {
-		return name.indexOf(':') >= 0 ? "\"" + name.replace('"', '\'') + "\"" : name;
+		return name.indexOf(':') >= 0 ? "\"" + name + "\"" : name;
 	}
 
 	/** A waypoint's name as chat may carry it, never empty. */
@@ -458,7 +459,8 @@ public final class WaypointShare {
 	/**
 	 * The line with the text from {@code start} to {@code end} (as {@link Component#getString}
 	 * counts) swapped for {@code with}, which takes on the style where it starts. Each part keeps its
-	 * own style, clicks and hovers included, though the line comes back as plain parts.
+	 * own style, clicks and hovers included, though the line comes back as plain parts. A server's
+	 * old formatting codes ({@code §6}) in a part carry on past the cut, as they did before it.
 	 */
 	private static MutableComponent replaced(Component message, int start, int end, Component with) {
 		MutableComponent out = Component.empty();
@@ -478,14 +480,47 @@ public final class WaypointShare {
 				out.append(Component.literal(text.substring(0, start - from)).setStyle(style));
 			}
 			if (from <= start) {
-				out.append(Component.empty().setStyle(style).append(with));
+				Style here = style;
+				for (char code : legacyCodes(text, start - from).toCharArray()) {
+					ChatFormatting format = ChatFormatting.getByCode(code);
+					if (format != null) {
+						here = format == ChatFormatting.RESET ? style : here.applyLegacyFormat(format);
+					}
+				}
+				out.append(Component.empty().setStyle(here).append(with));
 			}
 			if (to > end) {
-				out.append(Component.literal(text.substring(end - from)).setStyle(style));
+				String codes = legacyCodes(text, end - from);
+				StringBuilder carried = new StringBuilder();
+				for (char code : codes.toCharArray()) {
+					carried.append('\u00A7').append(code);
+				}
+				out.append(Component.literal(carried + text.substring(end - from)).setStyle(style));
 			}
 			return Optional.empty();
 		}, Style.EMPTY);
 		return out;
+	}
+
+	/** The old formatting codes in force at {@code index} of {@code text}: those since its last reset. */
+	private static String legacyCodes(String text, int index) {
+		StringBuilder codes = new StringBuilder();
+		for (int i = 0; i + 1 < index; i++) {
+			if (text.charAt(i) == '\u00A7') {
+				char code = Character.toLowerCase(text.charAt(++i));
+				ChatFormatting format = ChatFormatting.getByCode(code);
+				if (format == ChatFormatting.RESET) {
+					codes.setLength(0);
+				} else if (format != null) {
+					// A colour ends the formats before it, as Minecraft draws them.
+					if (TextColor.fromLegacyFormat(format) != null) {
+						codes.setLength(0);
+					}
+					codes.append(code);
+				}
+			}
+		}
+		return codes.toString();
 	}
 
 	/**
