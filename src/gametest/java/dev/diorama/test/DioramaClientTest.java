@@ -4987,7 +4987,8 @@ public class DioramaClientTest implements FabricClientGameTest {
 		// Share location: nothing goes out until the second click, then one line, with an [Add] link.
 		rightClickMap(context, 8, -8);
 		int[] shared = menuSpot(context);
-		String line = "xaero-waypoint:Shared location:SL:" + shared[0] + ":" + shared[1] + ":" + shared[2] + ":";
+		// Xaero's line, which chat shows as the place.
+		String line = "Shared location (" + shared[0] + ", " + shared[1] + ", " + shared[2] + ", Overworld)";
 		clickMenu(context, "Copy coordinates");
 		assertClipboard(context, shared[0] + " " + shared[1] + " " + shared[2]);
 		clickMenu(context, "Share location in chat");
