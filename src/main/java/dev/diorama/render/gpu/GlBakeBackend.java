@@ -2,12 +2,11 @@ package dev.diorama.render.gpu;
 
 import static dev.diorama.render.gpu.GpuTileBaker.FACE_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.CASTER_BYTES;
-import static dev.diorama.render.gpu.GpuTileBaker.SKY_CORNER_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.SCENE;
 import static dev.diorama.render.gpu.GpuTileBaker.SHADOW_SIZE;
+import static dev.diorama.render.gpu.GpuTileBaker.SKY_CORNER_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.SKY_HEIGHT;
 import static dev.diorama.render.gpu.GpuTileBaker.SKY_WIDTH;
-import static dev.diorama.render.gpu.GpuTileBaker.UBO_SIZE;
 import static dev.diorama.render.gpu.GpuTileBaker.VOXEL_HEIGHT;
 import static dev.diorama.render.gpu.GpuTileBaker.VOXEL_WIDTH;
 import static org.lwjgl.opengl.GL33C.*;
@@ -22,14 +21,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.system.MemoryUtil;
 
 /**
  * Bakes with OpenGL 3.3 directly, for the versions whose own GPU layer can't express a bake (no
@@ -88,15 +85,6 @@ final class GlBakeBackend implements BakeBackend {
 	private int ubo;
 	private boolean timestamps;
 	private @Nullable String device;
-	private volatile int uniformAlign = 256;
-	private long highWaterBytes = 4L << 20;
-	private static final int MAX_MAPPED_POOL = 3;
-	private static final int MAX_READBACK_POOL = 6;
-	private final ConcurrentLinkedQueue<MappedGlBuffer> freeMapped = new ConcurrentLinkedQueue<>();
-	private final ConcurrentLinkedQueue<MappedGlBuffer> returnedUnused = new ConcurrentLinkedQueue<>();
-	private final ArrayDeque<Integer> colorPboPool = new ArrayDeque<>();
-	private final ArrayDeque<Integer> infoPboPool = new ArrayDeque<>();
-	private final ArrayDeque<Integer> queryPool = new ArrayDeque<>();
 	/**
 	 * Up to 1.21.8 the game asks for OpenGL 3.2, so what the bake needs from 3.3 is looked for one
 	 * by one: drivers usually offer it anyway, or the extension it came from.
@@ -105,143 +93,8 @@ final class GlBakeBackend implements BakeBackend {
 	private static boolean samplerObjects;
 	private final ArrayDeque<Readback> readbacks = new ArrayDeque<>();
 
-	private final class MappedGlBuffer implements BakeBackend.MappedBuffer {
-		final int id;
-		final long size;
-		private volatile long addr;
-
-		MappedGlBuffer(int id, long size, long addr) {
-			this.id = id;
-			this.size = size;
-			this.addr = addr;
-		}
-
-		@Override
-		public long address() {
-			return this.addr;
-		}
-
-		@Override
-		public long size() {
-			return this.size;
-		}
-
-		@Override
-		public void returnUnused() {
-			GlBakeBackend.this.returnedUnused.offer(this);
-		}
-	}
-
 	/** A bake's pixels on their way back. */
-	private record Readback(GpuTileBaker.Job job, @Nullable MappedGlBuffer mapped, int colors, int info, long fence, int startQuery, int endQuery, long recordNanos) {
-	}
-
-	@Override
-	public int uniformAlignment() {
-		return this.uniformAlign;
-	}
-
-	@Override
-	public @Nullable MappedBuffer acquireMapped(long bytes) {
-		while (true) {
-			MappedGlBuffer candidate = this.freeMapped.poll();
-			if (candidate == null) {
-				return null;
-			}
-			if (candidate.size >= bytes) {
-				return candidate;
-			}
-			this.returnedUnused.offer(candidate);
-		}
-	}
-
-	private @Nullable MappedGlBuffer createMapped(long bytes) {
-		long size = Math.max(this.highWaterBytes, Long.highestOneBit(Math.max(1L, bytes - 1L)) << 1);
-		this.highWaterBytes = Math.max(this.highWaterBytes, size);
-		int id = glGenBuffers();
-		glBindBuffer(GL_ARRAY_BUFFER, id);
-		glBufferData(GL_ARRAY_BUFFER, size, GL_STREAM_DRAW);
-		ByteBuffer map = glMapBufferRange(GL_ARRAY_BUFFER, 0, size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
-		if (map == null) {
-			glDeleteBuffers(id);
-			return null;
-		}
-		return new MappedGlBuffer(id, size, MemoryUtil.memAddress(map));
-	}
-
-	private void unmap(MappedGlBuffer mapped) {
-		if (mapped.addr != 0L) {
-			glBindBuffer(GL_ARRAY_BUFFER, mapped.id);
-			glUnmapBuffer(GL_ARRAY_BUFFER);
-			mapped.addr = 0L;
-		}
-	}
-
-	private void releaseMapped(@Nullable MappedGlBuffer mapped) {
-		if (mapped == null) {
-			return;
-		}
-		if (mapped.size >= this.highWaterBytes && this.freeMapped.size() < MAX_MAPPED_POOL) {
-			glBindBuffer(GL_ARRAY_BUFFER, mapped.id);
-			ByteBuffer map = glMapBufferRange(GL_ARRAY_BUFFER, 0, mapped.size, GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
-			if (map != null) {
-				mapped.addr = MemoryUtil.memAddress(map);
-				this.freeMapped.offer(mapped);
-				return;
-			}
-		}
-		glDeleteBuffers(mapped.id);
-	}
-
-	private void drainReturned() {
-		MappedGlBuffer unused;
-		while ((unused = this.returnedUnused.poll()) != null) {
-			if (unused.size >= this.highWaterBytes && this.freeMapped.size() < MAX_MAPPED_POOL) {
-				this.freeMapped.offer(unused);
-			} else {
-				this.unmap(unused);
-				glDeleteBuffers(unused.id);
-			}
-		}
-	}
-
-	private int acquirePbo(ArrayDeque<Integer> pool, long bytes) {
-		Integer cached = pool.pollFirst();
-		if (cached != null) {
-			glBindBuffer(GL_PIXEL_PACK_BUFFER, cached);
-			return cached;
-		}
-		int id = glGenBuffers();
-		glBindBuffer(GL_PIXEL_PACK_BUFFER, id);
-		glBufferData(GL_PIXEL_PACK_BUFFER, bytes, GL_STREAM_READ);
-		return id;
-	}
-
-	private void releasePbo(ArrayDeque<Integer> pool, int id) {
-		if (id == 0) {
-			return;
-		}
-		if (pool.size() < MAX_READBACK_POOL) {
-			pool.addLast(id);
-		} else {
-			glDeleteBuffers(id);
-		}
-	}
-
-	private int acquireQuery() {
-		Integer cached = this.queryPool.pollFirst();
-		return cached != null ? cached : glGenQueries();
-	}
-
-	private void releaseQuery(int id) {
-		if (id == 0) {
-			return;
-		}
-		if (this.queryPool.size() < MAX_READBACK_POOL * 2) {
-			this.queryPool.addLast(id);
-		} else {
-			glDeleteQueries(id);
-		}
+	private record Readback(GpuTileBaker.Job job, int colors, int info, long fence, int startQuery, int endQuery, long recordNanos) {
 	}
 
 	@Override
@@ -251,16 +104,14 @@ final class GlBakeBackend implements BakeBackend {
 		}
 		long start = System.nanoTime();
 		Saved saved = Saved.take();
-		// Made here and handed to the readback; released here if the draw fails before that.
-		MappedGlBuffer mapped = null;
+		// Made here and handed to the readback; deleted here if the draw fails before that.
 		int startQuery = 0;
 		int colors = 0;
 		int info = 0;
 		int endQuery = 0;
 		boolean queued = false;
 		try {
-			this.drainReturned();
-			startQuery = this.timestamps ? this.acquireQuery() : 0;
+			startQuery = this.timestamps ? glGenQueries() : 0;
 			if (startQuery != 0) {
 				glQueryCounter(startQuery, GL_TIMESTAMP);
 			}
@@ -270,92 +121,40 @@ final class GlBakeBackend implements BakeBackend {
 			glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
 			glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
 
-			long faceBytes = (long) job.faceCount() * FACE_BYTES;
-			long casterBytes = (long) job.casterCount * CASTER_BYTES;
-			long skyCornerBytes = (long) job.skyCornerCount * SKY_CORNER_BYTES;
-			if (job.mapped instanceof MappedGlBuffer pre) {
-				mapped = pre;
-				job.mapped = null;
-				this.unmap(mapped);
-			} else {
-				mapped = (MappedGlBuffer) this.acquireMapped(job.totalMappedBytes);
-				if (mapped == null) {
-					mapped = this.createMapped(job.totalMappedBytes);
-				}
-				if (mapped != null) {
-					long base = mapped.addr;
-					MemoryUtil.memCopy(MemoryUtil.memAddress(job.uniforms), base, UBO_SIZE);
-					if (faceBytes > 0) {
-						MemoryUtil.memCopy(MemoryUtil.memAddress(job.faces), base + job.faceOffset, faceBytes);
-					}
-					if (casterBytes > 0) {
-						MemoryUtil.memCopy(MemoryUtil.memAddress(job.casters), base + job.casterOffset, casterBytes);
-					}
-					if (skyCornerBytes > 0) {
-						MemoryUtil.memCopy(MemoryUtil.memAddress(job.skyCorners), base + job.skyCornerOffset, skyCornerBytes);
-					}
-					this.unmap(mapped);
-				}
-			}
-
-			int faceBuf;
-			long faceBase;
-			int casterBuf;
-			long casterBase;
-			int skyBuf;
-			long skyBase;
-			if (mapped != null) {
-				glBindBufferRange(GL_UNIFORM_BUFFER, UBO_BINDING, mapped.id, 0L, UBO_SIZE);
-				faceBuf = mapped.id;
-				faceBase = job.faceOffset;
-				casterBuf = mapped.id;
-				casterBase = job.casterOffset;
-				skyBuf = mapped.id;
-				skyBase = job.skyCornerOffset;
-			} else {
-				glBindBuffer(GL_UNIFORM_BUFFER, this.ubo);
-				glBufferData(GL_UNIFORM_BUFFER, job.uniforms, GL_STREAM_DRAW);
-				glBindBufferBase(GL_UNIFORM_BUFFER, UBO_BINDING, this.ubo);
-				glBindBuffer(GL_ARRAY_BUFFER, this.faceVbo);
-				glBufferData(GL_ARRAY_BUFFER, job.faces, GL_STREAM_DRAW);
-				glBindBuffer(GL_ARRAY_BUFFER, this.casterVbo);
-				glBufferData(GL_ARRAY_BUFFER, job.casters, GL_STREAM_DRAW);
-				faceBuf = this.faceVbo;
-				faceBase = 0L;
-				casterBuf = this.casterVbo;
-				casterBase = 0L;
-				skyBuf = this.skyVbo;
-				skyBase = 0L;
-			}
+			glBindBuffer(GL_UNIFORM_BUFFER, this.ubo);
+			glBufferData(GL_UNIFORM_BUFFER, job.uniforms, GL_STREAM_DRAW);
+			glBindBufferBase(GL_UNIFORM_BUFFER, UBO_BINDING, this.ubo);
+			glBindBuffer(GL_ARRAY_BUFFER, this.faceVbo);
+			glBufferData(GL_ARRAY_BUFFER, job.faces, GL_STREAM_DRAW);
+			glBindBuffer(GL_ARRAY_BUFFER, this.casterVbo);
+			glBufferData(GL_ARRAY_BUFFER, job.casters, GL_STREAM_DRAW);
 			GlState.forgetBuffers();
 
-			if (job.voxels != null && job.skyCornerCount > 0) {
+			int skyFaces = job.opaqueCount + job.waterCount;
+			if (job.voxels != null && skyFaces > 0) {
 				this.bindTextures(this.voxels);
 				Saved.plainPixelStore();
 				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VOXEL_WIDTH, job.voxelRows, GL_RED_INTEGER, GL_UNSIGNED_INT, job.voxels);
-				if (mapped == null && job.skyCorners != null) {
+				if (job.skyCornerCount > 0) {
 					glBindBuffer(GL_ARRAY_BUFFER, this.skyVbo);
 					glBufferData(GL_ARRAY_BUFFER, job.skyCorners, GL_STREAM_DRAW);
 					GlState.forgetBuffers();
+					this.target(this.skyFbo, SKY_WIDTH, SKY_HEIGHT);
+					GlState.depthTest(false);
+					GlState.useProgram(this.skyProgram);
+					GlState.bindVertexArray(this.skyVao);
+					glDrawArrays(GL_POINTS, 0, job.skyCornerCount);
 				}
-				this.target(this.skyFbo, SKY_WIDTH, SKY_HEIGHT);
-				GlState.depthTest(false);
-				GlState.useProgram(this.skyProgram);
-				GlState.bindVertexArray(this.skyVao);
-				glBindBuffer(GL_ARRAY_BUFFER, skyBuf);
-				glVertexAttribIPointer(0, 4, GL_SHORT, SKY_CORNER_BYTES, skyBase);
-				glDrawArrays(GL_POINTS, 0, job.skyCornerCount);
 			}
 
+			// A pass with nothing to draw isn't run, nor its target cleared: the shaders know not to
+			// read it (Has, in bake.glsl).
 			if (job.casterCount > 0) {
 				this.target(this.shadowFbo, SHADOW_SIZE, SHADOW_SIZE);
 				this.clearDepth();
 				this.depth(true);
 				GlState.useProgram(this.shadowProgram);
 				GlState.bindVertexArray(this.casterVao);
-				glBindBuffer(GL_ARRAY_BUFFER, casterBuf);
-				glVertexAttribIPointer(1, 4, GL_SHORT, CASTER_BYTES, casterBase);
-				glVertexAttribIPointer(6, 2, GL_INT, CASTER_BYTES, casterBase + 8);
 				glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0, job.casterCount);
 			}
 
@@ -368,7 +167,7 @@ final class GlBakeBackend implements BakeBackend {
 			if (job.opaqueCount > 0) {
 				this.depth(true);
 				GlState.useProgram(this.opaqueProgram);
-				this.pointFaces(faceBuf, faceBase);
+				this.pointFaces(0);
 				glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0, job.opaqueCount);
 			}
 
@@ -381,7 +180,7 @@ final class GlBakeBackend implements BakeBackend {
 				GlState.blend(true);
 				GlState.blendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
 				GlState.useProgram(this.tintedProgram);
-				this.pointFaces(faceBuf, faceBase + (long) job.opaqueCount * FACE_BYTES);
+				this.pointFaces(job.opaqueCount);
 				glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0, job.tintedCount);
 				GlState.blend(false);
 			}
@@ -392,7 +191,7 @@ final class GlBakeBackend implements BakeBackend {
 				this.clearDepth();
 				this.depth(true);
 				GlState.useProgram(this.waterProgram);
-				this.pointFaces(faceBuf, faceBase + (long) (job.opaqueCount + job.tintedCount) * FACE_BYTES);
+				this.pointFaces(job.opaqueCount + job.tintedCount);
 				glDrawElementsInstanced(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0, job.waterCount);
 			}
 
@@ -406,38 +205,44 @@ final class GlBakeBackend implements BakeBackend {
 
 			// Into pixel buffers; the fence says when they're there.
 			GlState.bindFramebuffer(GL_READ_FRAMEBUFFER, this.outputFbo);
-			colors = this.acquirePbo(this.colorPboPool, (long) size * size * 4);
+			colors = glGenBuffers();
+			glBindBuffer(GL_PIXEL_PACK_BUFFER, colors);
+			glBufferData(GL_PIXEL_PACK_BUFFER, (long) size * size * 4, GL_STREAM_READ);
 			Saved.plainPixelStore();
 			glReadBuffer(GL_COLOR_ATTACHMENT0);
 			glReadPixels(0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
 			// Overlay bits in red, the sky view's block light in green.
 			if (job.mesh.overlays != null || !job.mesh.lit) {
-				info = this.acquirePbo(this.infoPboPool, (long) size * size * 2);
+				info = glGenBuffers();
+				glBindBuffer(GL_PIXEL_PACK_BUFFER, info);
+				glBufferData(GL_PIXEL_PACK_BUFFER, (long) size * size * 2, GL_STREAM_READ);
 				glPixelStorei(GL_PACK_ALIGNMENT, 1);
 				glReadBuffer(GL_COLOR_ATTACHMENT1);
 				glReadPixels(0, 0, size, size, GL_RG, GL_UNSIGNED_BYTE, 0L);
 				glReadBuffer(GL_COLOR_ATTACHMENT0);
 			}
 			if (startQuery != 0) {
-				endQuery = this.acquireQuery();
+				endQuery = glGenQueries();
 				glQueryCounter(endQuery, GL_TIMESTAMP);
 			}
 			long fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
 			long recordNanos = System.nanoTime() - start;
-			this.readbacks.add(new Readback(job, mapped, colors, info, fence, startQuery, endQuery, recordNanos));
+			this.readbacks.add(new Readback(job, colors, info, fence, startQuery, endQuery, recordNanos));
 			queued = true;
 			job.pending();
 			GpuTileBaker.recorded(recordNanos);
 		} finally {
 			if (!queued) {
-				if (mapped != null) {
-					this.unmap(mapped);
-					glDeleteBuffers(mapped.id);
+				for (int buffer : new int[] {colors, info}) {
+					if (buffer != 0) {
+						glDeleteBuffers(buffer);
+					}
 				}
-				this.releasePbo(this.colorPboPool, colors);
-				this.releasePbo(this.infoPboPool, info);
-				this.releaseQuery(startQuery);
-				this.releaseQuery(endQuery);
+				for (int query : new int[] {startQuery, endQuery}) {
+					if (query != 0) {
+						glDeleteQueries(query);
+					}
+				}
 			}
 			saved.restore();
 			job.free();
@@ -455,13 +260,11 @@ final class GlBakeBackend implements BakeBackend {
 
 	@Override
 	public void poll() {
-		if (this.readbacks.isEmpty() && this.returnedUnused.isEmpty()) {
+		if (this.readbacks.isEmpty()) {
 			return;
 		}
 		int pack = glGetInteger(GL_PIXEL_PACK_BUFFER_BINDING);
-		int array = glGetInteger(GL_ARRAY_BUFFER_BINDING);
 		try {
-			this.drainReturned();
 			while (!this.readbacks.isEmpty()) {
 				Readback r = this.readbacks.peek();
 				int status = glClientWaitSync(r.fence, 0, 0);
@@ -513,29 +316,31 @@ final class GlBakeBackend implements BakeBackend {
 			}
 		} finally {
 			glBindBuffer(GL_PIXEL_PACK_BUFFER, pack);
-			glBindBuffer(GL_ARRAY_BUFFER, array);
-			GlState.forgetBuffers();
 		}
 	}
 
 	private void free(Readback r) {
-		this.releaseMapped(r.mapped);
-		this.releasePbo(this.colorPboPool, r.colors);
-		this.releasePbo(this.infoPboPool, r.info);
-		this.releaseQuery(r.startQuery);
-		this.releaseQuery(r.endQuery);
+		glDeleteBuffers(r.colors);
+		if (r.info != 0) {
+			glDeleteBuffers(r.info);
+		}
+		if (r.startQuery != 0) {
+			glDeleteQueries(r.startQuery);
+			glDeleteQueries(r.endQuery);
+		}
 	}
 
-	/** Points the face instance attributes at {@code buffer} starting at {@code offset}. */
-	private void pointFaces(int buffer, long offset) {
-		glBindBuffer(GL_ARRAY_BUFFER, buffer);
+	/** Points the face instance attributes at the faces from {@code first} on. */
+	private void pointFaces(int first) {
+		long offset = (long) first * FACE_BYTES;
+		glBindBuffer(GL_ARRAY_BUFFER, this.faceVbo);
 		glVertexAttribIPointer(1, 4, GL_SHORT, FACE_BYTES, offset);
 		glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 8);
 		glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 12);
 		glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 16);
-		glVertexAttribIPointer(5, 2, GL_UNSIGNED_INT, FACE_BYTES, offset + 20);
-		glVertexAttribIPointer(6, 2, GL_INT, FACE_BYTES, offset + 28);
-		glVertexAttribIPointer(7, 3, GL_UNSIGNED_INT, FACE_BYTES, offset + 36);
+		glVertexAttribIPointer(5, 4, GL_INT, FACE_BYTES, offset + 20);
+		glVertexAttribIPointer(6, 2, GL_INT, FACE_BYTES, offset + 36);
+		glVertexAttribIPointer(7, 4, GL_INT, FACE_BYTES, offset + 44);
 	}
 
 	private void target(int fbo, int width, int height) {
@@ -630,7 +435,7 @@ final class GlBakeBackend implements BakeBackend {
 		int size = Projection.TILE_PIXELS;
 		this.shadowTexture = texture(GL_DEPTH_COMPONENT32F, SHADOW_SIZE, SHADOW_SIZE, GL_DEPTH_COMPONENT, GL_FLOAT);
 		this.sceneColor = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
-		this.sceneAux = texture(GL_RGBA8, SCENE, SCENE, GL_RGBA, GL_UNSIGNED_BYTE);
+		this.sceneAux = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
 		this.sceneDepth = texture(GL_DEPTH_COMPONENT32F, SCENE, SCENE, GL_DEPTH_COMPONENT, GL_FLOAT);
 		this.tint = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
 		this.waterColor = texture(GL_RGBA16F, SCENE, SCENE, GL_RGBA, GL_HALF_FLOAT);
@@ -647,7 +452,6 @@ final class GlBakeBackend implements BakeBackend {
 		this.waterFbo = framebuffer(this.waterDepth, this.waterColor);
 		this.outputFbo = framebuffer(0, this.output, this.outputInfo);
 
-		this.uniformAlign = Math.max(16, glGetInteger(GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT));
 		this.ubo = glGenBuffers();
 		this.faceVbo = glGenBuffers();
 		this.casterVbo = glGenBuffers();
@@ -669,7 +473,7 @@ final class GlBakeBackend implements BakeBackend {
 			glEnableVertexAttribArray(a);
 			divisor(a, 1);
 		}
-		this.pointFaces(this.faceVbo, 0L);
+		this.pointFaces(0);
 		this.casterVao = glGenVertexArrays();
 		GlState.bindVertexArray(this.casterVao);
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, this.indexBuffer);
@@ -681,19 +485,13 @@ final class GlBakeBackend implements BakeBackend {
 		glEnableVertexAttribArray(6);
 		divisor(6, 1);
 		glVertexAttribIPointer(6, 2, GL_INT, CASTER_BYTES, 8);
+		// The sky pass: a point per sky corner, where the others have the quad's corner.
 		this.skyVao = glGenVertexArrays();
 		GlState.bindVertexArray(this.skyVao);
 		glBindBuffer(GL_ARRAY_BUFFER, this.skyVbo);
 		glEnableVertexAttribArray(0);
 		glVertexAttribIPointer(0, 4, GL_SHORT, SKY_CORNER_BYTES, 0);
-		divisor(0, 0);
 		this.emptyVao = glGenVertexArrays();
-		for (int i = 0; i < 2; i++) {
-			MappedGlBuffer pre = this.createMapped(this.highWaterBytes);
-			if (pre != null) {
-				this.freeMapped.offer(pre);
-			}
-		}
 		GlState.forgetBuffers();
 		int error = glGetError();
 		if (error != GL_NO_ERROR) {
@@ -807,6 +605,7 @@ final class GlBakeBackend implements BakeBackend {
 		for (int a = 0; a < ATTRIBUTES.length; a++) {
 			glBindAttribLocation(program, a, ATTRIBUTES[a]);
 		}
+		// The sky pass's one attribute, in place of the quad's corner.
 		glBindAttribLocation(program, 0, "SkyCorner");
 		for (Map.Entry<String, Integer> output : outputs.entrySet()) {
 			glBindFragDataLocation(program, output.getValue(), output.getKey());

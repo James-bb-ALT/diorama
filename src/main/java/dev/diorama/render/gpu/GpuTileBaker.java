@@ -20,8 +20,8 @@ import org.lwjgl.system.MemoryUtil;
  *
  * <p>A bake is a few passes on the render thread:
  * <ol>
- *   <li>sky occlusion at every face corner, into a texture: the tracer's rays against the solid
- *   blocks around the tile, which the mesher packs;</li>
+ *   <li>sky occlusion at every block corner its faces meet at, into a texture: the tracer's rays
+ *   against the solid blocks around the tile, which the mesher packs;</li>
  *   <li>a shadow map from the sun;</li>
  *   <li>the solid faces into a colour and depth target twice the tile's size, so each pixel gets
  *   four samples like the tracer's, with a second target for overlay bits and what the
@@ -54,20 +54,23 @@ public final class GpuTileBaker {
 	/** The tile plus a pixel all round, which outlines compare against, at two samples each way. */
 	static final int SCENE = (Projection.TILE_PIXELS + 2) * 2;
 	static final int SHADOW_SIZE = 2048;
-	/** The sky texture holds a slot per unique block corner; see {@code bake.vsh}. */
+	/** The sky texture holds a slot per block corner the faces read sky occlusion at; see {@link SkyCorners}. */
 	static final int SKY_WIDTH = 2048;
-	static final int SKY_HEIGHT = 512;
+	static final int SKY_HEIGHT = 1024;
 	/** The voxel texture holds the mesher's packed solid bits, a word per texel. */
 	static final int VOXEL_WIDTH = 4096;
 	static final int VOXEL_HEIGHT = 512;
-	/** A face: cell and face (4 shorts), colour, occlusion, light (4 bytes each), sky corners (2 uints), box + sky high bits (2 ints), packed RGB888 haze (3 uints). */
-	static final int FACE_BYTES = 48;
+	/** A face: cell and face (4 shorts), colour, occlusion, light (4 bytes each), its corners' sky slots (4 ints), box (2 ints), haze (4 ints). */
+	static final int FACE_BYTES = 60;
 	/** A shadow caster: cell and face (4 shorts), box (2 ints). */
 	static final int CASTER_BYTES = 16;
-	/** A deduplicated sky corner: local x, y, z and pad (4 shorts). */
+	/** A sky slot's block corner: x, y, z and a spare (4 shorts). */
 	static final int SKY_CORNER_BYTES = 8;
-	/** The uniform block, {@code include/bake.glsl}: eleven vec4s, four jitters, the mode, two ivec4s, 13 sky rays, two vec4s for under a roof. */
-	static final int UBO_SIZE = (11 + 4 + 1 + 2 + 13 + 2) * 16;
+	/**
+	 * The uniform block, {@code include/bake.glsl}: eleven vec4s, four jitters, the mode, two ivec4s, 13 sky rays, two vec4s for under a
+	 * roof, and what the bake has.
+	 */
+	static final int UBO_SIZE = (11 + 4 + 1 + 2 + 13 + 2 + 1) * 16;
 
 	/**
 	 * A drawn tile whose pixels haven't come back after this long and this many frames isn't
@@ -319,7 +322,7 @@ public final class GpuTileBaker {
 					job.mesh.lit ? null : new byte[Projection.TILE_PIXELS * Projection.TILE_PIXELS], 0, 0);
 				job.free();
 			} else if (GpuBakeCheck.failed() || job.mesh.traceInstead
-				|| job.voxels != null && (job.voxelRows > VOXEL_HEIGHT || job.skyCornerCount >= SKY_WIDTH * SKY_HEIGHT)) {
+				|| job.voxels != null && (job.voxelRows > VOXEL_HEIGHT || (long) (job.opaqueCount + job.waterCount) * 4 > (long) SKY_WIDTH * SKY_HEIGHT)) {
 				// Something the GPU doesn't draw as the tracer does, or more than the textures that
 				// hold its sky occlusion take: trace it. Not the GPU's fault.
 				job.cancel();
@@ -373,132 +376,57 @@ public final class GpuTileBaker {
 	}
 
 	/**
-	 * Reusable per-worker hash table that deduplicates 3D block corners for {@code SKY_PASS}.
-	 * Adjacent faces share corners, so deduplicating cuts sky-occlusion ray marches by ~2.6x.
+	 * Numbers the block corners a tile's faces read sky occlusion at. About 2.7 faces meet at each,
+	 * so a slot of the sky texture per corner, not four per face, leaves the GPU that many fewer to
+	 * work out, each thirteen rays through the voxels.
+	 *
+	 * <p>Only the corners met last are remembered. Faces come in the mesher's order, neighbours
+	 * close together, so that finds nearly every corner met before: it takes about a hundredth more
+	 * slots than there are corners, and a corner with two slots is only worked out twice.
 	 */
-	private static final class SkyCornerTable {
-		// Interleaved table: [slot * 2] = 48-bit (px,py,pz) key, [slot * 2 + 1] = (gen << 32) | id.
-		// Keeping key, generation stamp and id in one cache line avoids separate array misses.
-		private long[] table = new long[131072 * 2];
-		private short[] coords = new short[65536 * 4];
-		private int[] facePacked = new int[65536 * 3];
-		private int gen;
-		int cornerCount;
+	private static final class SkyCorners {
+		private static final int REMEMBERED_BITS = 14;
+		private static final ThreadLocal<SkyCorners> OF_THREAD = ThreadLocal.withInitial(SkyCorners::new);
+		/** The corner remembered at each place, x, y and z 16 bits each, and its slot. */
+		private final long[] remembered = new long[1 << REMEMBERED_BITS];
+		private final int[] slots = new int[1 << REMEMBERED_BITS];
+		/** Every slot's corner, in slot order. */
+		private long[] corners = new long[1 << 16];
+		int count;
 
-		void reset(int faceCapacity) {
-			if (++this.gen == 0) {
-				java.util.Arrays.fill(this.table, 0L);
-				this.gen = 1;
-			}
-			this.cornerCount = 0;
-			int need = faceCapacity * 3;
-			if (this.facePacked.length < need) {
-				this.facePacked = new int[Math.max(need, this.facePacked.length * 2)];
-			}
+		/** This thread's, with no corners yet. */
+		static SkyCorners start() {
+			SkyCorners corners = OF_THREAD.get();
+			// No corner is -1: the top 16 bits of one are clear.
+			java.util.Arrays.fill(corners.remembered, -1L);
+			corners.count = 0;
+			return corners;
 		}
 
-		int intern(int px, int py, int pz) {
-			long key = (((long) px & 0xFFFFL) << 32) | (((long) py & 0xFFFFL) << 16) | ((long) pz & 0xFFFFL);
-			int cap = this.table.length >>> 1;
-			if (this.cornerCount * 2 >= cap) {
-				this.grow();
-				cap = this.table.length >>> 1;
+		/** The slot of the corner at tile-local (x, y, z). */
+		int slot(int x, int y, int z) {
+			long corner = x & 0xFFFFL | (y & 0xFFFFL) << 16 | (z & 0xFFFFL) << 32;
+			int at = (int) (corner * 0x9E3779B97F4A7C15L >>> 64 - REMEMBERED_BITS);
+			if (this.remembered[at] == corner) {
+				return this.slots[at];
 			}
-			int mask = cap - 1;
-			long genBits = ((long) this.gen) << 32;
-			long h = key * 0x9E3779B97F4A7C15L;
-			int slot = (int) (h ^ (h >>> 32)) & mask;
-			long[] tab = this.table;
-			while (true) {
-				int idx = slot << 1;
-				long meta = tab[idx + 1];
-				if ((meta & 0xFFFFFFFF00000000L) != genBits) {
-					int id = this.cornerCount++;
-					tab[idx] = key;
-					tab[idx + 1] = genBits | (id & 0xFFFFFFFFL);
-					int base = id * 4;
-					if (base + 4 > this.coords.length) {
-						this.coords = java.util.Arrays.copyOf(this.coords, this.coords.length * 2);
-					}
-					this.coords[base] = (short) px;
-					this.coords[base + 1] = (short) py;
-					this.coords[base + 2] = (short) pz;
-					this.coords[base + 3] = 0;
-					return id;
-				}
-				if (tab[idx] == key) {
-					return (int) meta;
-				}
-				slot = (slot + 1) & mask;
+			if (this.count == this.corners.length) {
+				this.corners = java.util.Arrays.copyOf(this.corners, this.count * 2);
 			}
+			this.remembered[at] = corner;
+			this.slots[at] = this.count;
+			this.corners[this.count] = corner;
+			return this.count++;
 		}
 
-		private void grow() {
-			long[] oldTab = this.table;
-			int oldCap = oldTab.length >>> 1;
-			int newCap = oldCap * 2;
-			long[] newTab = new long[newCap * 2];
-			int mask = newCap - 1;
-			long genBits = ((long) this.gen) << 32;
-			for (int i = 0; i < oldTab.length; i += 2) {
-				long meta = oldTab[i + 1];
-				if ((meta & 0xFFFFFFFF00000000L) == genBits) {
-					long key = oldTab[i];
-					long h = key * 0x9E3779B97F4A7C15L;
-					int slot = (int) (h ^ (h >>> 32)) & mask;
-					while ((newTab[(slot << 1) + 1] & 0xFFFFFFFF00000000L) == genBits) {
-						slot = (slot + 1) & mask;
-					}
-					int idx = slot << 1;
-					newTab[idx] = key;
-					newTab[idx + 1] = meta;
-				}
-			}
-			this.table = newTab;
-		}
-
-		void collect(GpuMesher.Quads quads, int originX, int originZ, int dstFaceStart, boolean water) {
-			for (int q = 0; q < quads.count; q++) {
-				int i = q * GpuMesher.STRIDE;
-				int face = quads.get(i + 3);
-				int flags = quads.get(i + 7);
-				int out = (dstFaceStart + q) * 3;
-				if (face > 1 || (flags & GpuMesher.UNKNOWN) != 0) {
-					this.facePacked[out] = -1;
-					this.facePacked[out + 1] = 0;
-					this.facePacked[out + 2] = 0;
-					continue;
-				}
-				int x = quads.get(i) - originX;
-				int y = quads.get(i + 1);
-				int z = quads.get(i + 2) - originZ;
-				int c0, c1, c2, c3;
-				if (face == 0) {
-					c0 = this.intern(x, y + 1, z);
-					c1 = this.intern(x + 1, y + 1, z);
-					c2 = this.intern(x, y + 1, z + 1);
-					c3 = this.intern(x + 1, y + 1, z + 1);
-				} else if (water) {
-					c0 = this.intern(x, y + 1, z + 1);
-					c1 = this.intern(x + 1, y + 1, z + 1);
-					c2 = c0;
-					c3 = c1;
-				} else {
-					c0 = this.intern(x, y + 1, z + 1);
-					c1 = this.intern(x + 1, y + 1, z + 1);
-					c2 = this.intern(x, y, z + 1);
-					c3 = this.intern(x + 1, y, z + 1);
-				}
-				// Four 20-bit corner indices: c0 and low 12 bits of c2 in word 0, c1 and low 12
-				// bits of c3 in word 1, high 8 bits of c2/c3 stashed in Box.x/Box.y top bytes.
-				this.facePacked[out] = c0 | ((c2 & 0xFFF) << 20);
-				this.facePacked[out + 1] = c1 | ((c3 & 0xFFF) << 20);
-				this.facePacked[out + 2] = ((c2 >>> 12) & 0xFF) | (((c3 >>> 12) & 0xFF) << 8);
-			}
+		/** The corners for the sky pass, {@link #SKY_CORNER_BYTES} each: x, y, z and the spare, as a corner is kept. The caller frees it. */
+		ByteBuffer pack() {
+			ByteBuffer out = MemoryUtil.memAlloc(Math.max(1, this.count * SKY_CORNER_BYTES)).order(ByteOrder.LITTLE_ENDIAN);
+			out.asLongBuffer().put(this.corners, 0, this.count);
+			out.limit(this.count * SKY_CORNER_BYTES);
+			return out;
 		}
 	}
-
-	private static final ThreadLocal<SkyCornerTable> SKY_TABLE = ThreadLocal.withInitial(SkyCornerTable::new);
 
 	/** One tile on its way: its packed faces and uniforms, made on the thread that submitted it. */
 	static final class Job {
@@ -516,17 +444,13 @@ public final class GpuTileBaker {
 		final int tintedCount;
 		final int waterCount;
 		final int casterCount;
+		/** Slots of the sky texture this bake fills. */
 		final int skyCornerCount;
 		/** Rows of the voxel texture this bake fills. */
 		final int voxelRows;
-		/** Combined pre-mapped GPU buffer packed directly on the worker thread, or null if CPU fallback buffers were used. */
-		BakeBackend.@Nullable MappedBuffer mapped;
-		final long faceOffset;
-		final long casterOffset;
-		final long skyCornerOffset;
-		final long totalMappedBytes;
 		@Nullable ByteBuffer faces;
 		@Nullable ByteBuffer casters;
+		/** The block corner of each sky slot, or null in views without sky occlusion. */
 		@Nullable ByteBuffer skyCorners;
 		@Nullable ByteBuffer uniforms;
 		/** Whole rows of the voxel texture, or null in views without sky occlusion. */
@@ -542,74 +466,33 @@ public final class GpuTileBaker {
 			this.casterCount = mesh.casters.count;
 			int originX = mesh.originX;
 			int originZ = mesh.originZ;
+			// Sky slots are for the opaque faces and the water; plants and glass don't use them.
 			boolean sky = mesh.voxels != null;
-			SkyCornerTable table = null;
-			int uniqueSky = 0;
-			if (sky && (this.opaqueCount + this.waterCount) > 0) {
-				table = SKY_TABLE.get();
-				table.reset(this.opaqueCount + this.waterCount);
-				table.collect(mesh.opaque, originX, originZ, 0, false);
-				table.collect(mesh.water, originX, originZ, this.opaqueCount, true);
-				uniqueSky = table.cornerCount;
-			}
-			this.skyCornerCount = uniqueSky;
-			int align = Math.max(16, Backend.INSTANCE.uniformAlignment());
-			long faceBytes = (long) this.faceCount() * FACE_BYTES;
-			long casterBytes = (long) this.casterCount * CASTER_BYTES;
-			long skyBytes = (long) this.skyCornerCount * SKY_CORNER_BYTES;
-			this.faceOffset = alignUp(UBO_SIZE, align);
-			this.casterOffset = alignUp(this.faceOffset + faceBytes, 16);
-			this.skyCornerOffset = alignUp(this.casterOffset + casterBytes, 16);
-			this.totalMappedBytes = this.skyCornerOffset + skyBytes;
+			SkyCorners skyCorners = sky ? SkyCorners.start() : null;
+			int skyCornerCount = 0;
 			try {
-				BakeBackend.MappedBuffer mapped = Backend.INSTANCE.acquireMapped(this.totalMappedBytes);
-				this.mapped = mapped;
-				ByteBuffer uboOut;
-				ByteBuffer facesOut;
-				ByteBuffer castersOut;
-				ByteBuffer skyOut;
-				if (mapped != null) {
-					long base = mapped.address();
-					uboOut = MemoryUtil.memByteBuffer(base, UBO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-					facesOut = faceBytes > 0 ? MemoryUtil.memByteBuffer(base + this.faceOffset, (int) faceBytes).order(ByteOrder.LITTLE_ENDIAN) : null;
-					castersOut = casterBytes > 0 ? MemoryUtil.memByteBuffer(base + this.casterOffset, (int) casterBytes).order(ByteOrder.LITTLE_ENDIAN) : null;
-					skyOut = skyBytes > 0 ? MemoryUtil.memByteBuffer(base + this.skyCornerOffset, (int) skyBytes).order(ByteOrder.LITTLE_ENDIAN) : null;
-				} else {
-					uboOut = MemoryUtil.memAlloc(UBO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
-					this.uniforms = uboOut;
-					facesOut = MemoryUtil.memAlloc(Math.max(1, (int) faceBytes)).order(ByteOrder.LITTLE_ENDIAN);
-					this.faces = facesOut;
-					castersOut = MemoryUtil.memAlloc(Math.max(1, (int) casterBytes)).order(ByteOrder.LITTLE_ENDIAN);
-					this.casters = castersOut;
-					skyOut = skyBytes > 0 ? MemoryUtil.memAlloc((int) skyBytes).order(ByteOrder.LITTLE_ENDIAN) : null;
-					this.skyCorners = skyOut;
+				// Each buffer is the job's as soon as it's made, so a failure further on frees it.
+				ByteBuffer faces = MemoryUtil.memAlloc(Math.max(1, this.faceCount() * FACE_BYTES)).order(ByteOrder.LITTLE_ENDIAN);
+				this.faces = faces;
+				boolean unknown = putFaces(faces, mesh.opaque, originX, originZ, skyCorners);
+				putFaces(faces, mesh.tinted, originX, originZ, null);
+				putFaces(faces, mesh.water, originX, originZ, skyCorners);
+				faces.flip();
+				if (skyCorners != null) {
+					this.skyCorners = skyCorners.pack();
+					skyCornerCount = skyCorners.count;
 				}
-				boolean hasUnknown = false;
-				if (facesOut != null) {
-					int[] packedSky = table != null ? table.facePacked : null;
-					hasUnknown = putFaces(facesOut, mesh.opaque, originX, originZ, packedSky, 0);
-					putFaces(facesOut, mesh.tinted, originX, originZ, null, 0);
-					putFaces(facesOut, mesh.water, originX, originZ, packedSky, this.opaqueCount);
-					facesOut.flip();
+				ByteBuffer casters = MemoryUtil.memAlloc(Math.max(1, this.casterCount * CASTER_BYTES)).order(ByteOrder.LITTLE_ENDIAN);
+				this.casters = casters;
+				GpuMesher.Quads d = mesh.casters;
+				for (int q = 0; q < this.casterCount; q++) {
+					int i = q * GpuMesher.STRIDE;
+					casters.putShort((short) (d.get(i) - originX)).putShort((short) d.get(i + 1)).putShort((short) (d.get(i + 2) - originZ)).putShort((short) d.get(i + 3));
+					casters.putInt(d.get(i + 8)).putInt(d.get(i + 9));
 				}
-				if (castersOut != null && this.casterCount > 0) {
-					GpuMesher.Quads d = mesh.casters;
-					for (int q = 0; q < this.casterCount; q++) {
-						int i = q * GpuMesher.STRIDE;
-						int xy = ((d.get(i) - originX) & 0xFFFF) | ((d.get(i + 1) & 0xFFFF) << 16);
-						int zf = ((d.get(i + 2) - originZ) & 0xFFFF) | ((d.get(i + 3) & 0xFFFF) << 16);
-						castersOut.putInt(xy).putInt(zf).putInt(d.get(i + 8)).putInt(d.get(i + 9));
-					}
-					castersOut.flip();
-				} else if (castersOut != null) {
-					castersOut.flip();
-				}
-				if (skyOut != null && table != null && this.skyCornerCount > 0) {
-					skyOut.asShortBuffer().put(table.coords, 0, this.skyCornerCount * 4);
-					skyOut.limit(this.skyCornerCount * SKY_CORNER_BYTES);
-				}
+				casters.flip();
 				this.look = MapStyle.get();
-				writeUniforms(uboOut, mesh, originX, originZ, this.look, hasUnknown);
+				this.uniforms = uniforms(mesh, originX, originZ, this.look, unknown);
 				if (sky) {
 					// Whole rows, as the texture upload takes them.
 					this.voxelRows = (mesh.voxelCount + VOXEL_WIDTH - 1) / VOXEL_WIDTH;
@@ -625,56 +508,63 @@ public final class GpuTileBaker {
 				mesh.freeFaces();
 				throw t;
 			}
+			this.skyCornerCount = skyCornerCount;
 			// Packed: the mesh's face lists aren't needed any more.
 			mesh.freeFaces();
 			this.packNanos = System.nanoTime() - start;
-		}
-
-		private static long alignUp(long value, long alignment) {
-			return (value + alignment - 1L) & ~(alignment - 1L);
 		}
 
 		int faceCount() {
 			return this.opaqueCount + this.tintedCount + this.waterCount;
 		}
 
-		/** Packs {@code quads}; returns whether any face has {@link GpuMesher#UNKNOWN}. */
-		private static boolean putFaces(ByteBuffer out, GpuMesher.Quads quads, int originX, int originZ, int @Nullable [] skyPacked, int skyOffset) {
+		/**
+		 * Packs the faces, with the sky slots of each one's corners from {@code sky}, or none if it's
+		 * null. Returns whether any is of a chunk the map has no data for.
+		 */
+		private static boolean putFaces(ByteBuffer out, GpuMesher.Quads quads, int originX, int originZ, @Nullable SkyCorners sky) {
 			GpuMesher.Quads d = quads;
-			boolean hasUnknown = false;
+			boolean unknown = false;
 			for (int q = 0; q < quads.count; q++) {
 				int i = q * GpuMesher.STRIDE;
+				int x = d.get(i) - originX;
+				int y = d.get(i + 1);
+				int z = d.get(i + 2) - originZ;
+				int face = d.get(i + 3);
 				int flags = d.get(i + 7);
-				if ((flags & GpuMesher.UNKNOWN) != 0) {
-					hasUnknown = true;
-				}
-				int xy = ((d.get(i) - originX) & 0xFFFF) | ((d.get(i + 1) & 0xFFFF) << 16);
-				int zf = ((d.get(i + 2) - originZ) & 0xFFFF) | (((d.get(i + 3) | (flags << 4)) & 0xFFFF) << 16);
+				unknown |= (flags & GpuMesher.UNKNOWN) != 0;
+				out.putShort((short) x).putShort((short) y).putShort((short) z).putShort((short) (face | flags << 4));
 				int color = d.get(i + 4);
-				int rgba = ((color >> 16) & 0xFF) | (color & 0xFF00) | ((color & 0xFF) << 16) | (color & 0xFF000000);
-				out.putInt(xy).putInt(zf).putInt(rgba).putInt(Integer.reverseBytes(d.get(i + 5))).putInt(Integer.reverseBytes(d.get(i + 6)));
-				int skyHi = 0;
-				if (skyPacked != null) {
-					int s = (skyOffset + q) * 3;
-					out.putInt(skyPacked[s]).putInt(skyPacked[s + 1]);
-					skyHi = skyPacked[s + 2];
+				out.put((byte) (color >> 16)).put((byte) (color >> 8)).put((byte) color).put((byte) (color >>> 24));
+				int ao = d.get(i + 5);
+				out.put((byte) (ao >>> 24)).put((byte) (ao >> 16)).put((byte) (ao >> 8)).put((byte) ao);
+				int light = d.get(i + 6);
+				out.put((byte) (light >>> 24)).put((byte) (light >> 16)).put((byte) (light >> 8)).put((byte) light);
+				// Sky occlusion is read at the cube's corners, as the tracer does for a smaller block too,
+				// on its top and south faces, in the order faces blend them: nw, ne, sw, se.
+				if (sky == null || face > 1 || (flags & GpuMesher.UNKNOWN) != 0) {
+					out.putInt(-1).putInt(-1).putInt(-1).putInt(-1);
+				} else if (face == 0) {
+					out.putInt(sky.slot(x, y + 1, z)).putInt(sky.slot(x + 1, y + 1, z)).putInt(sky.slot(x, y + 1, z + 1)).putInt(sky.slot(x + 1, y + 1, z + 1));
 				} else {
-					out.putInt(-1).putInt(0);
+					int west = sky.slot(x, y + 1, z + 1);
+					int east = sky.slot(x + 1, y + 1, z + 1);
+					out.putInt(west).putInt(east);
+					if ((flags & GpuMesher.WATER_FACE) != 0) {
+						// The tracer reads water's light over the top of the cell it entered.
+						out.putInt(west).putInt(east);
+					} else {
+						out.putInt(sky.slot(x, y, z + 1)).putInt(sky.slot(x + 1, y, z + 1));
+					}
 				}
-				out.putInt(d.get(i + 8) | ((skyHi & 0xFF) << 24)).putInt(d.get(i + 9) | ((skyHi >>> 8) << 24));
-				int h0 = d.get(i + 10) & 0xFFFFFF;
-				int h1 = d.get(i + 11) & 0xFFFFFF;
-				int h2 = d.get(i + 12) & 0xFFFFFF;
-				int h3 = d.get(i + 13) & 0xFFFFFF;
-				out.putInt(h0 | ((h1 & 0xFF) << 24))
-					.putInt((h1 >>> 8) | ((h2 & 0xFFFF) << 16))
-					.putInt((h2 >>> 16) | (h3 << 8));
+				out.putInt(d.get(i + 8)).putInt(d.get(i + 9));
+				out.putInt(d.get(i + 10)).putInt(d.get(i + 11)).putInt(d.get(i + 12)).putInt(d.get(i + 13));
 			}
-			return hasUnknown;
+			return unknown;
 		}
 
 		/** The bake's uniform block: see {@code include/bake.glsl}. Every member is a 16-byte slot in std140. */
-		private static void writeUniforms(ByteBuffer out, GpuMesher.Mesh mesh, int originX, int originZ, MapStyle style, boolean hasUnknown) {
+		private static ByteBuffer uniforms(GpuMesher.Mesh mesh, int originX, int originZ, MapStyle style, boolean unknown) {
 			double sin = mesh.sin;
 			double cos = mesh.cos;
 			double minV = mesh.key.minV();
@@ -723,8 +613,9 @@ public final class GpuTileBaker {
 			double vExtent = vRange[1] - vRange[0];
 			double texel = Math.max(uExtent, vExtent) / SHADOW_SIZE;
 
+			ByteBuffer out = MemoryUtil.memAlloc(UBO_SIZE).order(ByteOrder.LITTLE_ENDIAN);
 			vec4(out, sin, cos, originZ * sin - minV, -cos * originZ - tNear);
-			vec4(out, 0, tFar - tNear, mesh.tinted.count > 0 ? 1 : 0, mesh.water.count > 0 ? 1 : 0);
+			vec4(out, 0, tFar - tNear, 0, 0);
 			vec4(out, lx, ly, lz, TileBaker.SHADOW_DISTANCE);
 			vec4(out, ux, 0, uz, -uRange[0]);
 			vec4(out, vx, vy, vz, -vRange[0]);
@@ -752,8 +643,11 @@ public final class GpuTileBaker {
 				vec4(out, d[0], d[1], d[2], TileBaker.SKY_WEIGHTS[r]);
 			}
 			vec4(out, mesh.roof - TileBaker.HAZE_START, TileBaker.HAZE_DEPTH, TileBaker.HAZE_MAX, TileBaker.LID_GLOW);
-			vec4(out, TileBaker.HAZE_LIGHT, TileBaker.HAZE_MAX_LUMINANCE, mesh.casters.count > 0 ? 1 : 0, hasUnknown ? 1 : 0);
+			vec4(out, TileBaker.HAZE_LIGHT, TileBaker.HAZE_MAX_LUMINANCE, 0, 0);
+			// What the shaders may skip: a pass with nothing to draw isn't run, and its target keeps the last bake's.
+			vec4(out, mesh.tinted.count > 0 ? 1 : 0, mesh.water.count > 0 ? 1 : 0, mesh.casters.count > 0 ? 1 : 0, unknown ? 1 : 0);
 			out.flip();
+			return out;
 		}
 
 		private static void vec4(ByteBuffer out, double x, double y, double z, double w) {
@@ -807,11 +701,6 @@ public final class GpuTileBaker {
 		}
 
 		void free() {
-			BakeBackend.MappedBuffer m = this.mapped;
-			if (m != null) {
-				this.mapped = null;
-				m.returnUnused();
-			}
 			if (this.faces != null) {
 				MemoryUtil.memFree(this.faces);
 				this.faces = null;

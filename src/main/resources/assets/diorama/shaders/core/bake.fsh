@@ -37,7 +37,7 @@ LOC(4) flat in vec4 faceLight;
 LOC(5) flat in ivec2 faceInfo;
 LOC(6) flat in vec4 faceSky;
 LOC(7) flat in ivec3 faceCell;
-LOC(8) flat in uvec3 faceHaze;
+LOC(8) flat in ivec4 faceHaze;
 
 layout(location = 0) out vec4 fragColor;
 #if !defined(WATER) && !defined(TINTED)
@@ -70,13 +70,17 @@ float luminance(vec3 c) {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
 }
 
-// How much closer to the sun the nearest caster at shadow UV and depth pd is, in blocks.
-float caster_gap_uv(vec2 uv, float pd) {
+// How much closer to the sun the nearest caster over p is, in blocks.
+float caster_gap(vec3 p) {
+    float su = dot(p, SunU.xyz) + SunU.w;
+    float sv = dot(p, SunV.xyz) + SunV.w;
+    vec2 uv = vec2(su * SunScale.x, sv * SunScale.y) * 0.5;
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
         return 0.0;
     }
-    float occluder = mix(SunScale.z, SunScale.w, texture(ShadowMap, uv).r);
-    return occluder - pd;
+    // With no casters the shadow map wasn't drawn: it would have been all its farthest depth.
+    float occluder = mix(SunScale.z, SunScale.w, Has.z > 0.5 ? texture(ShadowMap, uv).r : 0.0);
+    return occluder - dot(p, SunDir.xyz);
 }
 
 // The spots a nudged ray is looked for at, over the shadow distance (see sunlight).
@@ -86,11 +90,11 @@ const int NUDGED_STEPS = 8;
 // some spot: that far out the ray is over p + jitter * g, so it does if there's one in reach
 // there, and, found by following the ray, about as far out (within blocks), or it could be another
 // caster that ray passes by.
-bool nudged_meets_uv(vec2 baseUv, float baseD, vec2 jitUv, float jitD, float g, float within) {
+bool nudged_meets(vec3 p, vec3 jitter, float g, float within) {
     if (g <= Shadow.x || g >= SunDir.w) {
         return false;
     }
-    float there = caster_gap_uv(baseUv + jitUv * g, baseD + jitD * g);
+    float there = caster_gap(p + jitter * g);
     return there > Shadow.x && there < SunDir.w && abs(there - g) <= within;
 }
 
@@ -102,41 +106,23 @@ bool nudged_meets_uv(vec2 baseUv, float baseD, vec2 jitUv, float jitD, float g, 
 // nudged ray for a spot whose caster is about as far from it as the ray is out: looking only
 // over p left the outer sides of edges lit, and the map brighter than the tracer's along every
 // shadow, enough in a city of tall builds to fail GPU baking's check.
-float sunlight_uv(vec2 baseUv, float baseD, vec3 jitter, float g0) {
-    if (jitter == vec3(0.0)) {
-        return (g0 > Shadow.x && g0 < SunDir.w) ? 0.0 : 1.0;
-    }
-    vec2 jitUv = vec2(dot(jitter, SunU.xyz) * SunScale.x, dot(jitter, SunV.xyz) * SunScale.y) * 0.5;
-    float jitD = dot(jitter, SunDir.xyz);
-    if (nudged_meets_uv(baseUv, baseD, jitUv, jitD, g0, SunDir.w)) {
+float sunlight(vec3 p, vec3 jitter) {
+    if (nudged_meets(p, jitter, caster_gap(p), SunDir.w)) {
         return 0.0;
     }
-    float step = SunDir.w / float(NUDGED_STEPS);
-    vec2 stepUv = jitUv * step;
-    float stepD = jitD * step;
-    vec2 uv = baseUv + stepUv * 0.5;
-    float pd = baseD + stepD * 0.5;
-    float t = 0.5 * step;
-    for (int i = 0; i < NUDGED_STEPS; i++) {
-        // t blocks out the ray is over this spot: a caster about t from it is one it can meet.
-        float g = caster_gap_uv(uv, pd);
-        if (abs(g - t) <= 0.5 * step && nudged_meets_uv(baseUv, baseD, jitUv, jitD, g, 0.5 * step)) {
-            return 0.0;
-        }
-        uv += stepUv;
-        pd += stepD;
-        t += step;
-    }
-    return 1.0;
-}
-
-float sunlight(vec3 p, vec3 jitter) {
-    if (HazeLight.z < 0.5) {
+    if (jitter == vec3(0.0)) {
         return 1.0;
     }
-    vec2 baseUv = vec2((dot(p, SunU.xyz) + SunU.w) * SunScale.x, (dot(p, SunV.xyz) + SunV.w) * SunScale.y) * 0.5;
-    float baseD = dot(p, SunDir.xyz);
-    return sunlight_uv(baseUv, baseD, jitter, caster_gap_uv(baseUv, baseD));
+    float step = SunDir.w / float(NUDGED_STEPS);
+    for (int i = 0; i < NUDGED_STEPS; i++) {
+        // t blocks out the ray is over this spot: a caster about t from it is one it can meet.
+        float t = (float(i) + 0.5) * step;
+        float g = caster_gap(p + jitter * t);
+        if (abs(g - t) <= 0.5 * step && nudged_meets(p, jitter, g, 0.5 * step)) {
+            return 0.0;
+        }
+    }
+    return 1.0;
 }
 
 // Corner occlusion as it dims the sunlight, as TileBaker.shade; the sky light gets the deeper of it and ao.
@@ -150,16 +136,10 @@ float ao_sun(float ao) {
 // the Nether. The map only keeps the one, so walk toward the sun from o as TileBaker.blocked does.
 // The table has no shapes, so a smaller block counts as a cube, or with cubesOnly as open.
 float far_sunlight(vec3 p, vec3 o, vec3 jitter, bool cubesOnly) {
-    if (HazeLight.z < 0.5) {
-        return 1.0;
-    }
-    vec2 baseUv = vec2((dot(p, SunU.xyz) + SunU.w) * SunScale.x, (dot(p, SunV.xyz) + SunV.w) * SunScale.y) * 0.5;
-    float baseD = dot(p, SunDir.xyz);
-    float g0 = caster_gap_uv(baseUv, baseD);
-    if (g0 >= SunDir.w) {
+    if (caster_gap(p) >= SunDir.w) {
         return blocked(o, SunDir.xyz + jitter, SunDir.w, 96, cubesOnly) ? 0.0 : 1.0;
     }
-    return sunlight_uv(baseUv, baseD, jitter, g0);
+    return sunlight(p, jitter);
 }
 #endif
 
@@ -216,8 +196,8 @@ vec3 lid_light(vec3 p, bool top, float ao, float sky) {
     return ambient * ShadowTint.rgb + direct * SunTint.rgb + warm * vec3(0.9, 0.75, 0.5) * ao;
 }
 
-vec3 haze_corner(uint c) {
-    return to_linear(vec3(float(c & 255u), float((c >> 8u) & 255u), float((c >> 16u) & 255u)) / 255.0);
+vec3 haze_corner(int c) {
+    return to_linear(vec3(float(c & 255), float((c >> 8) & 255), float((c >> 16) & 255)) / 255.0);
 }
 
 // Under a roof: the lower the ground, the more of the biome's fog lies in front, as TileBaker.shade.
@@ -227,15 +207,7 @@ vec3 hazed(vec3 c, float y) {
         return c;
     }
     float f = min(Lid.z, 1.0 - exp(-below / Lid.y));
-    uint h0 = faceHaze.x & 0xFFFFFFu;
-    uint h1 = (faceHaze.x >> 24u) | ((faceHaze.y & 0xFFFFu) << 8u);
-    uint h2 = (faceHaze.y >> 16u) | ((faceHaze.z & 0xFFu) << 16u);
-    uint h3 = faceHaze.z >> 8u;
-    vec3 h = mix(
-        mix(haze_corner(h0), haze_corner(h1), faceUv.x),
-        mix(haze_corner(h2), haze_corner(h3), faceUv.x),
-        faceUv.y
-    );
+    vec3 h = mix(mix(haze_corner(faceHaze.x), haze_corner(faceHaze.y), faceUv.x), mix(haze_corner(faceHaze.z), haze_corner(faceHaze.w), faceUv.x), faceUv.y);
     // Each fog keeps its hue but no more than this light, as TileBaker.hazeColor.
     h *= HazeLight.x * min(1.0, HazeLight.y / max(1e-6, luminance(h)));
     return c + (h - c) * f;
@@ -372,8 +344,7 @@ void main() {
     fragColor = vec4(lid ? hazed(shaded, localPos.y) : shaded, 1.0);
     // In the sky view, the block light in front of the face, or a lamp's own if brighter (TileBaker.outBlockLight).
     float blockLight = Mode.x > 0.5 ? 0.0 : max(faceLight.y * 255.0, floor(emission * 15.0 + 0.5)) / 15.0;
-    // Albedo luminance can reach 2.0 (to_linear * 2); halve it so SceneAux fits in RGBA8_UNORM.
-    fragAux = vec4(bits, luminance(albedo) * 0.5, 0.0, blockLight);
+    fragAux = vec4(bits, luminance(albedo), 0.0, blockLight);
 #endif
 #endif
 }

@@ -38,7 +38,6 @@ import java.util.ArrayDeque;
 import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.OptionalLong;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import org.joml.Vector4f;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.system.MemoryUtil;
@@ -61,132 +60,25 @@ import static dev.diorama.render.gpu.GpuTileBaker.VOXEL_WIDTH;
 final class BlazeBakeBackend implements BakeBackend {
 	private @Nullable Targets targets;
 	private long timestampSlot;
-	private volatile int uniformAlign = 256;
-	private long highWaterBytes = 4L << 20;
-	private static final int MAX_MAPPED_POOL = 3;
-	private final ConcurrentLinkedQueue<MappedGpuBuffer> freeMapped = new ConcurrentLinkedQueue<>();
-	private final ConcurrentLinkedQueue<MappedGpuBuffer> returnedUnused = new ConcurrentLinkedQueue<>();
-
-	private final class MappedGpuBuffer implements BakeBackend.MappedBuffer {
-		final GpuBuffer buffer;
-		private GpuBufferSlice.@Nullable MappedView view;
-		private volatile long addr;
-
-		MappedGpuBuffer(GpuBuffer buffer) {
-			this.buffer = buffer;
-			this.remap();
-		}
-
-		void remap() {
-			this.view = this.buffer.map(0L, this.buffer.size(), false, true);
-			this.addr = MemoryUtil.memAddress(this.view.data());
-		}
-
-		void unmap() {
-			GpuBufferSlice.MappedView v = this.view;
-			if (v != null) {
-				this.view = null;
-				this.addr = 0L;
-				v.close();
-			}
-		}
-
-		void close() {
-			this.unmap();
-			this.buffer.close();
-		}
-
-		@Override
-		public long address() {
-			return this.addr;
-		}
-
-		@Override
-		public long size() {
-			return this.buffer.size();
-		}
-
-		@Override
-		public void returnUnused() {
-			BlazeBakeBackend.this.returnedUnused.offer(this);
-		}
-	}
-
-	@Override
-	public int uniformAlignment() {
-		return this.uniformAlign;
-	}
-
-	@Override
-	public @Nullable MappedBuffer acquireMapped(long bytes) {
-		while (true) {
-			MappedGpuBuffer candidate = this.freeMapped.poll();
-			if (candidate == null) {
-				return null;
-			}
-			if (candidate.size() >= bytes) {
-				return candidate;
-			}
-			this.returnedUnused.offer(candidate);
-		}
-	}
-
-	@Override
-	public void poll() {
-		this.drainReturned();
-	}
-
-	private void drainReturned() {
-		MappedGpuBuffer unused;
-		while ((unused = this.returnedUnused.poll()) != null) {
-			if (unused.size() >= this.highWaterBytes && this.freeMapped.size() < MAX_MAPPED_POOL) {
-				this.freeMapped.offer(unused);
-			} else {
-				unused.close();
-			}
-		}
-	}
-
-	private MappedGpuBuffer createMapped(GpuDevice device, long bytes) {
-		long size = Math.max(this.highWaterBytes, Long.highestOneBit(Math.max(1L, bytes - 1L)) << 1);
-		this.highWaterBytes = Math.max(this.highWaterBytes, size);
-		// Host-visible BAR memory (no CLIENT_STORAGE): worker threads write straight into VRAM,
-		// so the GPU reads vertex/uniform data at VRAM speed with zero copyToBuffer overhead.
-		// Pool is capped at 3 buffers (~12-24 MB total) so it stays small inside a 256 MB BAR.
-		int usage = GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_MAP_WRITE;
-		return new MappedGpuBuffer(device.createBuffer(() -> "Diorama bake combined", usage, size));
-	}
-
-	private void releaseMapped(@Nullable MappedGpuBuffer mapped) {
-		if (mapped == null) {
-			return;
-		}
-		if (mapped.size() >= this.highWaterBytes && this.freeMapped.size() < MAX_MAPPED_POOL) {
-			mapped.remap();
-			this.freeMapped.offer(mapped);
-		} else {
-			mapped.close();
-		}
-	}
 
 	private static final VertexFormat CORNER = VertexFormat.builder(0)
 		.addAttribute("Corner", GpuFormat.RGBA8_UNORM)
-		.build();
-	private static final VertexFormat SKY_CORNER = VertexFormat.builder(0)
-		.addAttribute("SkyCorner", GpuFormat.RGBA16_SINT)
 		.build();
 	private static final VertexFormat FACE = VertexFormat.builder(1)
 		.addAttribute("Cell", GpuFormat.RGBA16_SINT)
 		.addAttribute("Color", GpuFormat.RGBA8_UNORM)
 		.addAttribute("Occlusion", GpuFormat.RGBA8_UNORM)
 		.addAttribute("FaceLight", GpuFormat.RGBA8_UNORM)
-		.addAttribute("SkyCorners", GpuFormat.RG32_UINT)
+		.addAttribute("SkyCorners", GpuFormat.RGBA32_SINT)
 		.addAttribute("Box", GpuFormat.RG32_SINT)
-		.addAttribute("Haze", GpuFormat.RGB32_UINT)
+		.addAttribute("Haze", GpuFormat.RGBA32_SINT)
 		.build();
 	private static final VertexFormat CASTER = VertexFormat.builder(1)
 		.addAttribute("Cell", GpuFormat.RGBA16_SINT)
 		.addAttribute("Box", GpuFormat.RG32_SINT)
+		.build();
+	private static final VertexFormat SKY_CORNER = VertexFormat.builder(0)
+		.addAttribute("SkyCorner", GpuFormat.RGBA16_SINT)
 		.build();
 
 	private static final BindGroupLayout BAKE = BindGroupLayout.builder().withUniform("DioramaBake", UniformType.UNIFORM_BUFFER).build();
@@ -230,43 +122,38 @@ final class BlazeBakeBackend implements BakeBackend {
 
 	//? if >=26.4 {
 	// From 26.4 a pass names its attachments' formats, colours first and depth last, and a pipeline
-	// compiles for those: its colour targets no longer say their format. Opaque, tint and water
-	// share one 3-subpass pass so Vulkan compiles each pipeline once and doesn't rebuild
-	// framebuffers or flush the whole pipe between them; unused tint/water attachments use
-	// DONT_CARE load/store and empty subpasses.
+	// compiles for those: its colour targets no longer say their format.
 	private static final RenderPassLayout SKY_LAYOUT = RenderPassLayout.simple("Diorama bake sky", GpuFormat.R8_UNORM);
 	private static final RenderPassLayout SHADOW_LAYOUT = RenderPassLayout.simple("Diorama bake shadow", GpuFormat.D32_FLOAT);
-	private static final RenderPassLayout SCENE_LAYOUT = sceneLayout();
+	private static final RenderPassLayout SCENE_LAYOUT = RenderPassLayout.simple("Diorama bake scene", GpuFormat.RGBA16_FLOAT, GpuFormat.RGBA16_FLOAT, GpuFormat.D32_FLOAT);
+	private static final RenderPassLayout COLOR_DEPTH_LAYOUT = RenderPassLayout.simple("Diorama bake colour and depth", GpuFormat.RGBA16_FLOAT, GpuFormat.D32_FLOAT);
 	private static final RenderPassLayout COMPOSITE_LAYOUT = RenderPassLayout.simple("Diorama bake composite", GpuFormat.RGBA8_UNORM, GpuFormat.RG8_UNORM);
 
-	private static RenderPassLayout sceneLayout() {
-		RenderPassLayout.Builder b = RenderPassLayout.builder("Diorama bake scene");
-		var color = b.withAttachment(GpuFormat.RGBA16_FLOAT);
-		var aux = b.withAttachment(GpuFormat.RGBA8_UNORM);
-		var depth = b.withAttachment(GpuFormat.D32_FLOAT);
-		var tint = b.withAttachment(GpuFormat.RGBA16_FLOAT);
-		var waterColor = b.withAttachment(GpuFormat.RGBA16_FLOAT);
-		var waterDepth = b.withAttachment(GpuFormat.D32_FLOAT);
-		b.withSubpass("opaque").withColorAttachment(color).withColorAttachment(aux).withDepthAttachment(depth);
-		b.withSubpass("tint").withColorAttachment(tint).withDepthAttachment(depth);
-		b.withSubpass("water").withColorAttachment(waterColor).withDepthAttachment(waterDepth);
-		return b.build();
+	/** The pass each pipeline draws in. */
+	private static RenderPassLayout layout(RenderPipeline pipeline) {
+		if (pipeline == SKY_PASS) {
+			return SKY_LAYOUT;
+		} else if (pipeline == SHADOW) {
+			return SHADOW_LAYOUT;
+		} else if (pipeline == OPAQUE) {
+			return SCENE_LAYOUT;
+		} else if (pipeline == COMPOSITE) {
+			return COMPOSITE_LAYOUT;
+		}
+		return COLOR_DEPTH_LAYOUT;
 	}
+	//?}
 
-	/** Whether the pipeline compiled for {@code subpass}; compiles it the first time. */
-	private static boolean ready(RenderPipeline pipeline, RenderPassLayout.Subpass subpass) {
-		return RenderSystem.getCompiledPipelineNullable(pipeline, subpass) != null;
-	}
-	//?} else {
-	/*// Whether the pipeline compiled; compiles it the first time.
+	/** Whether the pipeline compiled; compiles it the first time. */
 	private static boolean ready(RenderPipeline pipeline) {
-		//? if >=26.3 {
-		return RenderSystem.getCompiledPipelineNullable(pipeline) != null;
-		//?} else {
-		return RenderSystem.getDevice().precompilePipeline(pipeline).isValid();
-		//?}
+		//? if >=26.4 {
+		return RenderSystem.getCompiledPipelineNullable(pipeline, layout(pipeline).subpass(0)) != null;
+		//?} else if >=26.3 {
+		/*return RenderSystem.getCompiledPipelineNullable(pipeline) != null;
+		*///?} else {
+		/*return RenderSystem.getDevice().precompilePipeline(pipeline).isValid();
+		*///?}
 	}
-	*///?}
 
 	private static void use(RenderPass pass, RenderPipeline pipeline) {
 		//? if >=26.4 {
@@ -278,8 +165,7 @@ final class BlazeBakeBackend implements BakeBackend {
 		*///?}
 	}
 
-	//? if <26.4 {
-	/*// A pass over several targets of one size.
+	/** A pass over several targets of one size. */
 	private static final class Pass {
 		private final java.util.function.Supplier<String> label;
 		private final java.util.List<GpuTextureView> colors = new java.util.ArrayList<>();
@@ -304,8 +190,34 @@ final class BlazeBakeBackend implements BakeBackend {
 		}
 
 		RenderPass open(CommandEncoder encoder, int size) {
-			//? if >=26.3 {
-			RenderPassDescriptor.Builder d = RenderPassDescriptor.builder(this.label);
+			//? if >=26.4 {
+			// The layout from the attachments' own formats: equal layouts share compiled pipelines.
+			GpuFormat[] formats = new GpuFormat[this.colors.size() + (this.depth != null ? 1 : 0)];
+			for (int i = 0; i < this.colors.size(); i++) {
+				formats[i] = this.colors.get(i).texture().getFormat();
+			}
+			if (this.depth != null) {
+				formats[formats.length - 1] = this.depth.texture().getFormat();
+			}
+			RenderPassDescriptor.Builder d = RenderPassDescriptor.builder(this.label, RenderPassLayout.simple(this.label.get(), formats[0], java.util.Arrays.copyOfRange(formats, 1, formats.length)));
+			for (int i = 0; i < this.colors.size(); i++) {
+				Optional<org.joml.Vector4fc> clear = this.clears.get(i);
+				if (clear.isPresent()) {
+					d.withAttachment(this.colors.get(i), clear.get());
+				} else {
+					d.withAttachment(this.colors.get(i));
+				}
+			}
+			if (this.depth != null) {
+				if (this.depthClear.isPresent()) {
+					d.withAttachment(this.depth, (float) this.depthClear.getAsDouble());
+				} else {
+					d.withAttachment(this.depth);
+				}
+			}
+			return encoder.createRenderPass(d.build());
+			//?} else if >=26.3 {
+			/*RenderPassDescriptor.Builder d = RenderPassDescriptor.builder(this.label);
 			for (int i = 0; i < this.colors.size(); i++) {
 				d.withColorAttachment(this.colors.get(i), this.clears.get(i));
 			}
@@ -313,8 +225,8 @@ final class BlazeBakeBackend implements BakeBackend {
 				d.withDepthAttachment(this.depth, this.depthClear);
 			}
 			return encoder.createRenderPass(d.build());
-			//?} else {
-			RenderPassDescriptor d = RenderPassDescriptor.create(this.label);
+			*///?} else {
+			/*RenderPassDescriptor d = RenderPassDescriptor.create(this.label);
 			for (int i = 0; i < this.colors.size(); i++) {
 				d = d.withColorAttachment(this.colors.get(i), this.clears.get(i));
 			}
@@ -322,10 +234,9 @@ final class BlazeBakeBackend implements BakeBackend {
 				d = d.withDepthAttachment(this.depth, this.depthClear);
 			}
 			return encoder.createRenderPass(d.withRenderArea(new RenderPass.RenderArea(0, 0, size, size)));
-			//?}
+			*///?}
 		}
 	}
-	*///?}
 
 	private static ColorTargetState target(GpuFormat format) {
 		//? if >=26.4 {
@@ -357,7 +268,7 @@ final class BlazeBakeBackend implements BakeBackend {
 		.withBindGroupLayout(SKY)
 		.withBindGroupLayout(VOXELS)
 		.withColorTargetState(0, target(GpuFormat.RGBA16_FLOAT))
-		.withColorTargetState(1, target(GpuFormat.RGBA8_UNORM))
+		.withColorTargetState(1, target(GpuFormat.RGBA16_FLOAT))
 		.withDepthStencilState(DepthStencilState.DEFAULT)
 		.build();
 	// Near to far: each face adds its colour times what the ones in front let through (the
@@ -436,29 +347,13 @@ final class BlazeBakeBackend implements BakeBackend {
 
 	@Override
 	public boolean draw(GpuTileBaker.Job job) {
-		// Compile pipelines and create targets before starting the per-tile clock, matching
-		// GlBakeBackend, so one-time shader compilation doesn't look like a slow tile to GpuBakeCheck.
-		//? if >=26.4 {
-		if (!ready(SKY_PASS, SKY_LAYOUT.subpass(0))
-			|| !ready(SHADOW, SHADOW_LAYOUT.subpass(0))
-			|| !ready(OPAQUE, SCENE_LAYOUT.subpass(0))
-			|| !ready(TINTED, SCENE_LAYOUT.subpass(1))
-			|| !ready(WATER, SCENE_LAYOUT.subpass(2))
-			|| !ready(COMPOSITE, COMPOSITE_LAYOUT.subpass(0))) {
-			return false;
-		}
-		//?} else {
-		/*if (!ready(SKY_PASS) || !ready(SHADOW) || !ready(OPAQUE) || !ready(TINTED) || !ready(WATER) || !ready(COMPOSITE)) {
-			return false;
-		}
-		*///?}
-		Targets t = targets();
-		this.drainReturned();
 		long start = System.nanoTime();
-		boolean hasTint = job.tintedCount > 0;
-		boolean hasWater = job.waterCount > 0;
+		if (!ready(SKY_PASS) || !ready(SHADOW) || !ready(OPAQUE) || !ready(TINTED) || !ready(WATER) || !ready(COMPOSITE)) {
+			return false;
+		}
 		GpuDevice device = RenderSystem.getDevice();
 		CommandEncoder encoder = device.createCommandEncoder();
+		Targets t = targets();
 		int slot = (int) (timestampSlot++ % (Targets.TIMESTAMPS / 2)) * 2;
 		encoder.writeTimestamp(t.timestamps, slot);
 		if (job.voxels != null && job.voxelRows > 0) {
@@ -473,145 +368,84 @@ final class BlazeBakeBackend implements BakeBackend {
 			*///?}
 		}
 
-		MappedGpuBuffer mapped = null;
-		GpuBuffer readback = null;
-		GpuBuffer infoReadback = null;
-		boolean fenced = false;
+		// A buffer from the kept ones, until the task that reads the bake's pixels back gives it back.
+		GpuBuffer taken = null;
 		try {
-			long opaqueBytes = (long) job.opaqueCount * FACE_BYTES;
-			long tintedBytes = (long) job.tintedCount * FACE_BYTES;
-			long waterBytes = (long) job.waterCount * FACE_BYTES;
+			// The bake's data in one buffer: the uniforms, then the faces, casters and sky corners.
 			long faceBytes = (long) job.faceCount() * FACE_BYTES;
 			long casterBytes = (long) job.casterCount * CASTER_BYTES;
-			long skyCornerBytes = (long) job.skyCornerCount * SKY_CORNER_BYTES;
-			if (job.mapped instanceof MappedGpuBuffer pre) {
-				mapped = pre;
-				job.mapped = null;
-				mapped.unmap();
-			} else {
-				mapped = (MappedGpuBuffer) this.acquireMapped(job.totalMappedBytes);
-				if (mapped == null) {
-					mapped = this.createMapped(device, job.totalMappedBytes);
+			long skyBytes = (long) job.skyCornerCount * SKY_CORNER_BYTES;
+			long facesAt = UBO_SIZE;
+			long castersAt = facesAt + faceBytes;
+			long skyAt = castersAt + casterBytes;
+			GpuBuffer data;
+			if (t.drawsFromMapped) {
+				taken = data = t.mapped.take(device, skyAt + skyBytes);
+				try (GpuBufferSlice.MappedView view = data.map(0, skyAt + skyBytes, false, true)) {
+					long to = MemoryUtil.memAddress(view.data());
+					MemoryUtil.memCopy(MemoryUtil.memAddress(job.uniforms), to, UBO_SIZE);
+					MemoryUtil.memCopy(MemoryUtil.memAddress(job.faces), to + facesAt, faceBytes);
+					MemoryUtil.memCopy(MemoryUtil.memAddress(job.casters), to + castersAt, casterBytes);
+					if (job.skyCorners != null) {
+						MemoryUtil.memCopy(MemoryUtil.memAddress(job.skyCorners), to + skyAt, skyBytes);
+					}
 				}
-				long base = mapped.address();
-				MemoryUtil.memCopy(MemoryUtil.memAddress(job.uniforms), base, UBO_SIZE);
+			} else {
+				data = t.written(device, skyAt + skyBytes);
+				encoder.writeToBuffer(data.slice(0, UBO_SIZE), job.uniforms);
 				if (faceBytes > 0) {
-					MemoryUtil.memCopy(MemoryUtil.memAddress(job.faces), base + job.faceOffset, faceBytes);
+					encoder.writeToBuffer(data.slice(facesAt, faceBytes), job.faces);
 				}
 				if (casterBytes > 0) {
-					MemoryUtil.memCopy(MemoryUtil.memAddress(job.casters), base + job.casterOffset, casterBytes);
+					encoder.writeToBuffer(data.slice(castersAt, casterBytes), job.casters);
 				}
-				if (skyCornerBytes > 0) {
-					MemoryUtil.memCopy(MemoryUtil.memAddress(job.skyCorners), base + job.skyCornerOffset, skyCornerBytes);
+				if (skyBytes > 0) {
+					encoder.writeToBuffer(data.slice(skyAt, skyBytes), job.skyCorners);
 				}
-				mapped.unmap();
 			}
-			GpuBuffer combined = mapped.buffer;
-			GpuBufferSlice ubo = combined.slice(0L, UBO_SIZE);
+			GpuBufferSlice ubo = data.slice(0, UBO_SIZE);
 			RenderSystem.AutoStorageIndexBuffer quads = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
 			GpuBuffer indices = quads.getBuffer(6);
 			IndexType indexType = quads.type();
 			GpuSampler nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+			long opaqueBytes = (long) job.opaqueCount * FACE_BYTES;
+			long tintedBytes = (long) job.tintedCount * FACE_BYTES;
+			long waterBytes = (long) job.waterCount * FACE_BYTES;
 
-			if (job.voxels != null && job.skyCornerCount > 0) {
+			if (job.skyCornerCount > 0) {
 				//? if >=26.4 {
-				RenderPassDescriptor.Builder skyDesc = RenderPassDescriptor.builder(() -> "Diorama bake sky", SKY_LAYOUT);
-				skyDesc.withAttachmentDontLoad(t.skyView);
-				try (RenderPass pass = encoder.createRenderPass(skyDesc.build())) {
+				try (RenderPass pass = encoder.createRenderPass(() -> "Diorama bake sky", SKY_LAYOUT, t.skyView, Optional.empty())) {
 				//?} else {
 				/*try (RenderPass pass = encoder.createRenderPass(() -> "Diorama bake sky", t.skyView, Optional.empty())) {
 				*///?}
 					use(pass, SKY_PASS);
 					pass.setUniform("DioramaBake", ubo);
 					bind(pass, "Voxels", t.voxelsView, t.voxelSampler);
-					pass.setVertexBuffer(0, combined.slice(job.skyCornerOffset, skyCornerBytes));
+					pass.setVertexBuffer(0, data.slice(skyAt, skyBytes));
 					pass.draw(job.skyCornerCount, 1, 0, 0);
 				}
 			}
-			if (casterBytes > 0) {
-				//? if >=26.4 {
-				RenderPassDescriptor.Builder shadowDesc = RenderPassDescriptor.builder(() -> "Diorama bake shadow", SHADOW_LAYOUT);
-				shadowDesc.withAttachment(t.shadowView, 0.0F);
-				try (RenderPass pass = encoder.createRenderPass(shadowDesc.build())) {
-				//?} else {
-				/*Pass shadowPass = new Pass(() -> "Diorama bake shadow").depth(t.shadowView, OptionalDouble.of(0.0));
+			// A pass with nothing to draw isn't run: the shaders know not to read its target (Has, in bake.glsl).
+			if (job.casterCount > 0) {
+				Pass shadowPass = new Pass(() -> "Diorama bake shadow").depth(t.shadowView, OptionalDouble.of(0.0));
 				//? if <26.3 {
-				shadowPass.color(t.shadowStandInView, Optional.empty());
-				//?}
-				try (RenderPass pass = shadowPass.open(encoder, SHADOW_SIZE)) {
+				/*shadowPass.color(t.shadowStandInView, Optional.empty());
 				*///?}
+				try (RenderPass pass = shadowPass.open(encoder, SHADOW_SIZE)) {
 					use(pass, SHADOW);
 					pass.setUniform("DioramaBake", ubo);
 					pass.setVertexBuffer(0, t.corners.slice());
-					pass.setVertexBuffer(1, combined.slice(job.casterOffset, casterBytes));
+					pass.setVertexBuffer(1, data.slice(castersAt, casterBytes));
 					pass.setIndexBuffer(indices, indexType);
 					pass.drawIndexed(6, job.casterCount, 0, 0, 0);
 				}
 			}
-			//? if >=26.4 {
-			RenderPassDescriptor.Builder sceneDesc = RenderPassDescriptor.builder(() -> "Diorama bake scene", SCENE_LAYOUT);
-			sceneDesc.withAttachment(t.sceneColorView, VOID);
-			sceneDesc.withAttachment(t.sceneAuxView, CLEAR);
-			sceneDesc.withAttachment(t.sceneDepthView, 0.0F);
-			if (hasTint) {
-				sceneDesc.withAttachment(t.tintView, NO_TINT);
-			} else {
-				sceneDesc.withAttachmentDontLoadDontStore(t.tintView);
-			}
-			if (hasWater) {
-				sceneDesc.withAttachment(t.waterColorView, CLEAR);
-				sceneDesc.withAttachment(t.waterDepthView, 0.0F);
-			} else {
-				sceneDesc.withAttachmentDontLoadDontStore(t.waterColorView);
-				sceneDesc.withAttachmentDontLoadDontStore(t.waterDepthView);
-			}
-			try (RenderPass pass = encoder.createRenderPass(sceneDesc.build())) {
-				if (faceBytes > 0 && job.opaqueCount > 0) {
-					use(pass, OPAQUE);
-					pass.setUniform("DioramaBake", ubo);
-					bind(pass, "ShadowMap", t.shadowView, nearest);
-					bind(pass, "Sky", t.skyView, nearest);
-					// Under a roof, for the shadows the shadow map misses.
-					bind(pass, "Voxels", t.voxelsView, t.voxelSampler);
-					pass.setVertexBuffer(0, t.corners.slice());
-					pass.setIndexBuffer(indices, indexType);
-					pass.setVertexBuffer(1, combined.slice(job.faceOffset, opaqueBytes));
-					pass.drawIndexed(6, job.opaqueCount, 0, 0, 0);
-				}
-				// Plants and glass have their own subpass: blending differently per target needs a
-				// Vulkan feature Minecraft doesn't turn on.
-				pass.nextSubpass();
-				if (hasTint) {
-					use(pass, TINTED);
-					pass.setUniform("DioramaBake", ubo);
-					bind(pass, "ShadowMap", t.shadowView, nearest);
-					bind(pass, "Sky", t.skyView, nearest);
-					pass.setVertexBuffer(0, t.corners.slice());
-					pass.setIndexBuffer(indices, indexType);
-					pass.setVertexBuffer(1, combined.slice(job.faceOffset + opaqueBytes, tintedBytes));
-					pass.drawIndexed(6, job.tintedCount, 0, 0, 0);
-				}
-				pass.nextSubpass();
-				if (hasWater) {
-					use(pass, WATER);
-					pass.setUniform("DioramaBake", ubo);
-					bind(pass, "ShadowMap", t.shadowView, nearest);
-					bind(pass, "Sky", t.skyView, nearest);
-					// For the shadows the shadow map misses, as on the ground.
-					bind(pass, "Voxels", t.voxelsView, t.voxelSampler);
-					pass.setVertexBuffer(0, t.corners.slice());
-					pass.setIndexBuffer(indices, indexType);
-					pass.setVertexBuffer(1, combined.slice(job.faceOffset + opaqueBytes + tintedBytes, waterBytes));
-					pass.drawIndexed(6, job.waterCount, 0, 0, 0);
-				}
-			}
-			//?} else {
-			/*try (RenderPass pass = new Pass(() -> "Diorama bake scene")
+			try (RenderPass pass = new Pass(() -> "Diorama bake scene")
 				.color(t.sceneColorView, Optional.of(VOID))
 				.color(t.sceneAuxView, Optional.of(CLEAR))
 				.depth(t.sceneDepthView, OptionalDouble.of(0.0))
 				.open(encoder, SCENE)) {
-				if (faceBytes > 0 && job.opaqueCount > 0) {
+				if (job.opaqueCount > 0) {
 					use(pass, OPAQUE);
 					pass.setUniform("DioramaBake", ubo);
 					bind(pass, "ShadowMap", t.shadowView, nearest);
@@ -620,11 +454,11 @@ final class BlazeBakeBackend implements BakeBackend {
 					bind(pass, "Voxels", t.voxelsView, t.voxelSampler);
 					pass.setVertexBuffer(0, t.corners.slice());
 					pass.setIndexBuffer(indices, indexType);
-					pass.setVertexBuffer(1, combined.slice(job.faceOffset, opaqueBytes));
+					pass.setVertexBuffer(1, data.slice(facesAt, opaqueBytes));
 					pass.drawIndexed(6, job.opaqueCount, 0, 0, 0);
 				}
 			}
-			if (hasTint && faceBytes > 0) {
+			if (job.tintedCount > 0) {
 				// Plants and glass have their own pass: blending differently per target needs a
 				// Vulkan feature Minecraft doesn't turn on.
 				try (RenderPass pass = new Pass(() -> "Diorama bake tint")
@@ -637,14 +471,20 @@ final class BlazeBakeBackend implements BakeBackend {
 					bind(pass, "Sky", t.skyView, nearest);
 					pass.setVertexBuffer(0, t.corners.slice());
 					pass.setIndexBuffer(indices, indexType);
-					pass.setVertexBuffer(1, combined.slice(job.faceOffset + opaqueBytes, tintedBytes));
+					pass.setVertexBuffer(1, data.slice(facesAt + opaqueBytes, tintedBytes));
 					pass.drawIndexed(6, job.tintedCount, 0, 0, 0);
 				}
 			}
-			if (hasWater && faceBytes > 0) {
+			if (job.waterCount > 0) {
+				//? if >=26.4 {
 				try (RenderPass pass = encoder.createRenderPass(
+					() -> "Diorama bake water", COLOR_DEPTH_LAYOUT, t.waterColorView, Optional.of(CLEAR), t.waterDepthView, OptionalDouble.of(0.0)
+				)) {
+				//?} else {
+				/*try (RenderPass pass = encoder.createRenderPass(
 					() -> "Diorama bake water", t.waterColorView, Optional.of(CLEAR), t.waterDepthView, OptionalDouble.of(0.0)
 				)) {
+				*///?}
 					use(pass, WATER);
 					pass.setUniform("DioramaBake", ubo);
 					bind(pass, "ShadowMap", t.shadowView, nearest);
@@ -653,30 +493,14 @@ final class BlazeBakeBackend implements BakeBackend {
 					bind(pass, "Voxels", t.voxelsView, t.voxelSampler);
 					pass.setVertexBuffer(0, t.corners.slice());
 					pass.setIndexBuffer(indices, indexType);
-					pass.setVertexBuffer(1, combined.slice(job.faceOffset + opaqueBytes + tintedBytes, waterBytes));
+					pass.setVertexBuffer(1, data.slice(facesAt + opaqueBytes + tintedBytes, waterBytes));
 					pass.drawIndexed(6, job.waterCount, 0, 0, 0);
 				}
 			}
-			*///?}
-			boolean wantsInfo = job.mesh.overlays != null;
-			// The sky view's block light shares the overlays' texture, two bytes a pixel.
-			boolean wantsLight = !job.mesh.lit;
-			boolean wantsOutputInfo = wantsInfo || wantsLight;
-			//? if >=26.4 {
-			RenderPassDescriptor.Builder compDesc = RenderPassDescriptor.builder(() -> "Diorama bake composite", COMPOSITE_LAYOUT);
-			compDesc.withAttachmentDontLoad(t.outputView);
-			if (wantsOutputInfo) {
-				compDesc.withAttachmentDontLoad(t.outputInfoView);
-			} else {
-				compDesc.withAttachmentDontLoadDontStore(t.outputInfoView);
-			}
-			try (RenderPass pass = encoder.createRenderPass(compDesc.build())) {
-			//?} else {
-			/*try (RenderPass pass = new Pass(() -> "Diorama bake composite")
+			try (RenderPass pass = new Pass(() -> "Diorama bake composite")
 				.color(t.outputView, Optional.empty())
 				.color(t.outputInfoView, Optional.empty())
 				.open(encoder, Projection.TILE_PIXELS)) {
-			*///?}
 				use(pass, COMPOSITE);
 				pass.setUniform("DioramaBake", ubo);
 				bind(pass, "SceneColor", t.sceneColorView, nearest);
@@ -689,57 +513,22 @@ final class BlazeBakeBackend implements BakeBackend {
 			}
 
 			int size = Projection.TILE_PIXELS;
-			readback = t.acquireReadback(device, (long) size * size * 4);
-			infoReadback = wantsOutputInfo ? t.acquireInfoReadback(device, (long) size * size * 2) : null;
-			GpuQueryPool timestamps = t.timestamps;
-			MappedGpuBuffer mappedRef = mapped;
-			GpuBuffer readbackRef = readback;
-			GpuBuffer infoRef = infoReadback;
-			job.pending();
-			//? if >=26.4 {
-			if (infoRef != null) {
-				encoder.copyTextureToBuffer(t.outputInfo, infoRef, 0L, 0);
-			}
-			encoder.copyTextureToBuffer(t.output, readbackRef, 0L, 0);
-			// After the copies, so both clocks count them, and before the fence, so both are done when it fires.
-			encoder.writeTimestamp(t.timestamps, slot + 1);
-			long recordedNanos = System.nanoTime() - start;
-			GpuTileBaker.recorded(recordedNanos);
-			RenderSystem.queueFencedTask(() -> {
-				try {
-					byte[] overlays = null;
-					byte[] blockLight = null;
-					if (infoRef != null) {
-						try (GpuBufferSlice.MappedView view = infoRef.map(true, false)) {
-							byte[] both = new byte[size * size * 2];
-							view.data().get(both);
-							overlays = wantsInfo ? GpuTileBaker.channel(both, 0) : null;
-							blockLight = wantsLight ? GpuTileBaker.channel(both, 1) : null;
-						}
-					}
-					int[] pixels = new int[size * size];
-					try (GpuBufferSlice.MappedView view = readbackRef.map(true, false)) {
-						view.data().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
-					}
-					job.done(pixels, overlays, blockLight, recordedNanos, gpuNanos(timestamps, slot));
-				} catch (Throwable e) {
-					Diorama.LOGGER.error("Reading back GPU tile {} failed", job.mesh.key, e);
-					job.fail();
-				} finally {
-					t.releaseReadback(readbackRef);
-					t.releaseInfoReadback(infoRef);
-					this.releaseMapped(mappedRef);
-				}
-			});
-			fenced = true;
-			//?} else {
-			/*// The colour finishes the job; the overlay bits and light, read back first, ride along.
+			GpuBuffer readback = device.createBuffer(() -> "Diorama bake readback", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, (long) size * size * 4);
+			boolean wantsInfo = job.mesh.overlays != null;
+			// The sky view's block light shares the overlays' texture, two bytes a pixel.
+			boolean wantsLight = !job.mesh.lit;
+			GpuBuffer infoReadback = wantsInfo || wantsLight
+				? device.createBuffer(() -> "Diorama bake info readback", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, (long) size * size * 2) : null;
+			// The colour finishes the job; the overlay bits and light, read back first, ride along.
 			// Both backends run these callbacks in the order the copies were recorded.
 			byte[][] info = new byte[2][];
+			GpuQueryPool timestamps = t.timestamps;
 			long[] recorded = new long[1];
-			if (infoRef != null) {
-				encoder.copyTextureToBuffer(t.outputInfo, infoRef, 0L, () -> {
-					try (GpuBufferSlice.MappedView view = infoRef.map(true, false)) {
+			GpuBuffer drawnFrom = taken;
+			job.pending();
+			if (infoReadback != null) {
+				copyBack(encoder, t.outputInfo, infoReadback, () -> {
+					try (GpuBufferSlice.MappedView view = infoReadback.map(true, false)) {
 						byte[] both = new byte[size * size * 2];
 						view.data().get(both);
 						info[0] = wantsInfo ? GpuTileBaker.channel(both, 0) : null;
@@ -747,12 +536,11 @@ final class BlazeBakeBackend implements BakeBackend {
 					} catch (Throwable e) {
 						Diorama.LOGGER.error("Reading back GPU tile overlays {} failed", job.mesh.key, e);
 					} finally {
-						t.releaseInfoReadback(infoRef);
+						infoReadback.close();
 					}
-				}, 0);
-				infoReadback = null;
+				});
 			}
-			encoder.copyTextureToBuffer(t.output, readbackRef, 0L, () -> {
+			copyBack(encoder, t.output, readback, () -> {
 				try {
 					if (wantsInfo && info[0] == null || wantsLight && info[1] == null) {
 						// Overlays or light were asked for and didn't come back: let the tracer bake it.
@@ -760,7 +548,7 @@ final class BlazeBakeBackend implements BakeBackend {
 						return;
 					}
 					int[] pixels = new int[size * size];
-					try (GpuBufferSlice.MappedView view = readbackRef.map(true, false)) {
+					try (GpuBufferSlice.MappedView view = readback.map(true, false)) {
 						view.data().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
 					}
 					job.done(pixels, info[0], info[1], recorded[0], gpuNanos(timestamps, slot));
@@ -768,33 +556,42 @@ final class BlazeBakeBackend implements BakeBackend {
 					Diorama.LOGGER.error("Reading back GPU tile {} failed", job.mesh.key, e);
 					job.fail();
 				} finally {
-					t.releaseReadback(readbackRef);
-					this.releaseMapped(mappedRef);
+					try {
+						readback.close();
+					} finally {
+						// The GPU has drawn the bake by now.
+						if (drawnFrom != null) {
+							t.mapped.give(drawnFrom);
+						}
+					}
 				}
-			}, 0);
-			fenced = true;
+			});
+			taken = null;
 			// After the copies, so both clocks count them.
 			encoder.writeTimestamp(t.timestamps, slot + 1);
 			recorded[0] = System.nanoTime() - start;
 			GpuTileBaker.recorded(recorded[0]);
-			*///?}
 		} finally {
-			if (!fenced) {
-				if (mapped != null) {
-					mapped.close();
-				}
-				closeQuietly(readback);
-				closeQuietly(infoReadback);
-			}
 			job.free();
+			if (taken != null) {
+				taken.close();
+			}
 		}
 		return true;
 	}
 
-	private static void closeQuietly(@Nullable GpuBuffer buffer) {
-		if (buffer != null) {
-			buffer.close();
-		}
+	/**
+	 * Copies the texture into the buffer, then runs {@code done} on the render thread once the copy
+	 * has finished, in the order the copies were recorded.
+	 */
+	private static void copyBack(CommandEncoder encoder, GpuTexture texture, GpuBuffer buffer, Runnable done) {
+		//? if >=26.4 {
+		// From 26.4 a copy takes no callback: a fence queued after it runs the task.
+		encoder.copyTextureToBuffer(texture, buffer, 0L, 0);
+		RenderSystem.queueFencedTask(done);
+		//?} else {
+		/*encoder.copyTextureToBuffer(texture, buffer, 0L, done, 0);
+		*///?}
 	}
 
 	private static long gpuNanos(GpuQueryPool pool, int slot) {
@@ -802,7 +599,7 @@ final class BlazeBakeBackend implements BakeBackend {
 		if (values[0].isEmpty() || values[1].isEmpty()) {
 			return -1;
 		}
-		return (long) ((values[1].getAsLong() - values[0].getAsLong()) * RenderSystem.getDevice().getDeviceInfo().timestampPeriod());
+		return (long) ((values[1].getAsLong() - values[0].getAsLong()) * (double) RenderSystem.getDevice().getDeviceInfo().timestampPeriod());
 	}
 
 	// What a ray that never meets a block shows: the tracer's near-black floor.
@@ -813,14 +610,7 @@ final class BlazeBakeBackend implements BakeBackend {
 
 	private Targets targets() {
 		if (this.targets == null) {
-			GpuDevice device = RenderSystem.getDevice();
-			//? if >=26.4 {
-			this.uniformAlign = Math.max(16, device.getDeviceInfo().limits().minUniformOffsetAlignment());
-			//?}
 			this.targets = new Targets();
-			for (int i = 0; i < 2; i++) {
-				this.freeMapped.offer(this.createMapped(device, this.highWaterBytes));
-			}
 		}
 		return this.targets;
 	}
@@ -853,6 +643,50 @@ final class BlazeBakeBackend implements BakeBackend {
 			org.lwjgl.opengl.GL33C.glSamplerParameteri(gl, org.lwjgl.opengl.GL33C.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL33C.GL_NEAREST);
 		}
 		return sampler;
+	}
+
+	/**
+	 * Buffers a bake draws from where the CPU wrote them, on Vulkan. A bake has its own until the
+	 * GPU has drawn it, a few frames, so several are out at once, and they're kept for the bakes
+	 * after: making one new for each bake took half of a bake's time on the render thread.
+	 */
+	private static final class MappedBuffers {
+		private static final int KEPT = 4;
+		/** A buffer over this isn't kept: a tile that big is rare. */
+		private static final long LARGEST_KEPT = 16L << 20;
+		private final ArrayDeque<GpuBuffer> kept = new ArrayDeque<>();
+
+		/** A buffer of at least {@code bytes}: a kept one, else a new one of the megabytes that takes. */
+		GpuBuffer take(GpuDevice device, long bytes) {
+			for (java.util.Iterator<GpuBuffer> it = this.kept.iterator(); it.hasNext();) {
+				GpuBuffer buffer = it.next();
+				if (buffer.size() >= bytes) {
+					it.remove();
+					return buffer;
+				}
+			}
+			long size = (bytes + (1 << 20) - 1 >> 20) << 20;
+			if (size <= LARGEST_KEPT) {
+				// None holds it: one makes way, so that as tiles get bigger the kept ones do.
+				GpuBuffer small = this.kept.poll();
+				if (small != null) {
+					small.close();
+				}
+			}
+			return device.createBuffer(() -> "Diorama bake data", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_MAP_WRITE, size);
+		}
+
+		void give(GpuBuffer buffer) {
+			// Closed already if the draw failed after its readback was queued.
+			if (buffer.isClosed()) {
+				return;
+			}
+			if (this.kept.size() < KEPT && buffer.size() <= LARGEST_KEPT) {
+				this.kept.add(buffer);
+			} else {
+				buffer.close();
+			}
+		}
 	}
 
 	/** The textures and buffers every bake reuses. Bakes run one after another in stream order, so one set does. */
@@ -890,49 +724,35 @@ final class BlazeBakeBackend implements BakeBackend {
 		final GpuTextureView outputInfoView;
 		final GpuBuffer corners;
 		final GpuQueryPool timestamps;
-		/** Pooled host-mapped readback buffers, recycled once each bake's fence completes. */
-		private static final int MAX_READBACK_POOL = 6;
-		private final ArrayDeque<GpuBuffer> readbackPool = new ArrayDeque<>();
-		private final ArrayDeque<GpuBuffer> infoReadbackPool = new ArrayDeque<>();
+		/**
+		 * How a bake's data gets to the GPU. On Vulkan it draws from a buffer mapped for the CPU to
+		 * write: written through the encoder, the data is copied to a buffer of the encoder's and
+		 * from there to ours on the GPU, which took as long there as drawing the bake. On OpenGL the
+		 * encoder's write is the quicker one.
+		 */
+		final boolean drawsFromMapped;
+		final MappedBuffers mapped = new MappedBuffers();
+		/**
+		 * The data of the bake being drawn where it's written through the encoder, grown to fit and
+		 * kept. Making it new for each bake took half of a bake's time on the render thread.
+		 */
+		private @Nullable GpuBuffer written;
 
-		GpuBuffer acquireReadback(GpuDevice device, long bytes) {
-			GpuBuffer buffer = this.readbackPool.pollFirst();
-			if (buffer != null) {
-				return buffer;
+		/** {@link #written} if it holds {@code bytes}, else a new one: the next power of two that does, at least a megabyte. */
+		GpuBuffer written(GpuDevice device, long bytes) {
+			if (this.written == null || this.written.size() < bytes) {
+				if (this.written != null) {
+					this.written.close();
+				}
+				long size = Math.max(1L << 20, Long.highestOneBit(Math.max(1, bytes - 1)) << 1);
+				this.written = device.createBuffer(() -> "Diorama bake data", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, size);
 			}
-			return device.createBuffer(() -> "Diorama bake readback", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, bytes);
-		}
-
-		GpuBuffer acquireInfoReadback(GpuDevice device, long bytes) {
-			GpuBuffer buffer = this.infoReadbackPool.pollFirst();
-			if (buffer != null) {
-				return buffer;
-			}
-			return device.createBuffer(() -> "Diorama bake info readback", GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_MAP_READ, bytes);
-		}
-
-		void releaseReadback(@Nullable GpuBuffer buffer) {
-			release(this.readbackPool, buffer, MAX_READBACK_POOL);
-		}
-
-		void releaseInfoReadback(@Nullable GpuBuffer buffer) {
-			release(this.infoReadbackPool, buffer, MAX_READBACK_POOL);
-		}
-
-		private static void release(ArrayDeque<GpuBuffer> pool, @Nullable GpuBuffer buffer, int limit) {
-			if (buffer == null) {
-				return;
-			}
-			if (pool.size() < limit) {
-				pool.addLast(buffer);
-			} else {
-				buffer.close();
-			}
+			return this.written;
 		}
 
 		Targets() {
 			GpuDevice device = RenderSystem.getDevice();
-			int sampled = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING;
+			int sampled = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST;
 			int read = GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_SRC;
 			int size = Projection.TILE_PIXELS;
 			this.shadow = device.createTexture("Diorama bake shadow", sampled, GpuFormat.D32_FLOAT, SHADOW_SIZE, SHADOW_SIZE, 1, 1);
@@ -943,7 +763,7 @@ final class BlazeBakeBackend implements BakeBackend {
 			*///?}
 			this.sceneColor = device.createTexture("Diorama bake scene", sampled, GpuFormat.RGBA16_FLOAT, SCENE, SCENE, 1, 1);
 			this.sceneColorView = device.createTextureView(this.sceneColor);
-			this.sceneAux = device.createTexture("Diorama bake scene aux", sampled, GpuFormat.RGBA8_UNORM, SCENE, SCENE, 1, 1);
+			this.sceneAux = device.createTexture("Diorama bake scene aux", sampled, GpuFormat.RGBA16_FLOAT, SCENE, SCENE, 1, 1);
 			this.sceneAuxView = device.createTextureView(this.sceneAux);
 			this.tint = device.createTexture("Diorama bake tint", sampled, GpuFormat.RGBA16_FLOAT, SCENE, SCENE, 1, 1);
 			this.tintView = device.createTextureView(this.tint);
@@ -982,6 +802,7 @@ final class BlazeBakeBackend implements BakeBackend {
 			} finally {
 				MemoryUtil.memFree(corners);
 			}
+			this.drawsFromMapped = device.getDeviceInfo().backendName().equals("Vulkan");
 			this.timestamps = device.createTimestampQueryPool(TIMESTAMPS);
 		}
 	}
