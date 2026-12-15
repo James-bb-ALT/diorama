@@ -344,7 +344,7 @@ public final class MapSession {
 		int cx = chunk.getPos().x();
 		int cz = chunk.getPos().z();
 		if (session.sight != null) {
-			session.sight.chunkLoaded(cx, cz);
+			session.sight.chunkLoaded(cx, cz, chunk);
 		}
 		if (SubLevels.holds(level, cx, cz)) {
 			SubLevels.edited(cx, cz);

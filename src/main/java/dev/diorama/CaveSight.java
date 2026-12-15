@@ -168,13 +168,20 @@ final class CaveSight {
 	}
 
 	/**
-	 * The server sent a chunk. One that was there when the spread started got new blocks in place,
-	 * any of which may have closed; one where there was none is let be, as {@link #stillValid} says.
+	 * The server sent {@code chunk}. One the spread already had got new blocks in place, any of which
+	 * may have closed. One where there was none is let be, as {@link #stillValid} says, and from now
+	 * on counts as one it had.
 	 */
-	void chunkLoaded(int chunkX, int chunkZ) {
-		int i = (chunkZ - this.sectionZ) * SECTIONS + chunkX - this.sectionX;
-		if (this.running && chunkX - this.sectionX >= 0 && chunkX - this.sectionX < SECTIONS && chunkZ - this.sectionZ >= 0
-			&& chunkZ - this.sectionZ < SECTIONS && this.chunks[i] != null) {
+	void chunkLoaded(int chunkX, int chunkZ, Object chunk) {
+		int dx = chunkX - this.sectionX;
+		int dz = chunkZ - this.sectionZ;
+		if (!this.running || dx < 0 || dx >= SECTIONS || dz < 0 || dz >= SECTIONS) {
+			return;
+		}
+		int i = dz * SECTIONS + dx;
+		if (this.chunks[i] == null) {
+			this.chunks[i] = chunk;
+		} else {
 			this.changed = true;
 		}
 	}
