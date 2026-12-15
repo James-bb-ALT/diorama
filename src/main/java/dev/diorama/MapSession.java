@@ -721,6 +721,10 @@ public final class MapSession {
 			this.updateUnderground(viewer);
 			if (!this.underground) {
 				this.caveLayer = TileKey.SURFACE;
+				// Back underground, sight starts again from where the player is then.
+				if (this.sight != null) {
+					this.sight.stop();
+				}
 			} else {
 				this.updateCaveLayer(viewer);
 				this.updateSight(viewer);
@@ -732,8 +736,22 @@ public final class MapSession {
 	private int sightCooldown;
 	private @Nullable CaveSight sight;
 
-	/** Marks the blocks the player can see (see {@link CaveSight}) when their eyes move to a new block. */
+	/**
+	 * Marks the blocks the player can see (see {@link CaveSight}) when their eyes move to a new block.
+	 * A spread that takes longer than its time a tick carries on the next tick, and a new one waits
+	 * for it.
+	 */
 	private void updateSight(Entity viewer) {
+		long deadline = System.nanoTime() + CaveSight.BUDGET_NS;
+		CaveSight sight = this.sight;
+		if (sight != null && sight.running()) {
+			// The map's table changes when another map is picked for this world.
+			if (sight.seen() == this.map.seen()) {
+				this.continueSight(sight, deadline);
+				return;
+			}
+			sight.stop();
+		}
 		BlockLooks looks = BlockLooks.get();
 		BlockPos eye = BlockPos.containing(viewer.getEyePosition());
 		if (looks == null || eye.equals(this.lastSightOrigin) && this.sightCooldown-- > 0) {
@@ -741,12 +759,20 @@ public final class MapSession {
 		}
 		this.lastSightOrigin = eye;
 		this.sightCooldown = 40;
-		if (this.sight == null) {
-			this.sight = new CaveSight(this.level);
+		if (sight == null) {
+			sight = this.sight = new CaveSight(this.level);
 		}
-		int[] box = this.sight.spread(looks, viewer.getEyePosition(), this.map.seen());
+		sight.start(looks, viewer.getEyePosition(), this.map.seen());
+		this.continueSight(sight, deadline);
+	}
+
+	private void continueSight(CaveSight sight, long deadline) {
+		if (!sight.run(deadline)) {
+			return;
+		}
+		int[] box = sight.box();
 		if (Diorama.DEBUG) {
-			Diorama.LOGGER.info("Sight from {}: visited {}, newly seen box {}", eye, this.sight.visited(), java.util.Arrays.toString(box));
+			Diorama.LOGGER.info("Sight from {}: visited {}, newly seen box {}", this.lastSightOrigin, sight.visited(), java.util.Arrays.toString(box));
 		}
 		if (box[0] != Integer.MAX_VALUE) {
 			this.map.revealed(box[0], box[1], box[2], box[3], box[4], box[5]);
