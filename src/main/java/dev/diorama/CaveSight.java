@@ -9,6 +9,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -24,7 +25,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>In open space a spread checks a line to tens of thousands of blocks, a few milliseconds of
  * work, and a player flying through caves or the Nether starts one every tick. So a spread runs
- * for at most {@link #BUDGET_NS} a tick and carries on from where it stopped the next tick.
+ * for at most {@link #BUDGET_NS} a tick and carries on from where it stopped the next tick. It
+ * stops early if a chunk under it unloads or is replaced, as after a teleport: the game reads an
+ * unloaded block as air, so carrying on would see through walls that were there.
  */
 final class CaveSight {
 	static final int RADIUS = 24;
@@ -51,6 +54,8 @@ final class CaveSight {
 	private final int[] queue = new int[MAX_BLOCKS + DIRECTIONS.length];
 	/** The seen bits of the sections the cube covers, as far as they've been looked up. */
 	private final long[][] seenBits = new long[SECTIONS * SECTIONS * SECTIONS][];
+	/** The chunks under the cube when the spread started, null where none was loaded. */
+	private final @Nullable Object[] chunks = new Object[SECTIONS * SECTIONS];
 	private final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 	private @Nullable BlockLooks looks;
 	private @Nullable SeenBlocks seen;
@@ -73,6 +78,7 @@ final class CaveSight {
 	private int tail;
 	private int visited;
 	private boolean running;
+	private boolean interrupted;
 	private final int[] box = new int[6];
 
 	CaveSight(ClientLevel level) {
@@ -89,12 +95,12 @@ final class CaveSight {
 		return this.running;
 	}
 
-	/** The table the spread under way marks blocks in. */
-	@Nullable SeenBlocks seen() {
-		return this.seen;
+	/** Whether the last spread stopped before it was done; {@link #box} has what it saw by then. */
+	boolean interrupted() {
+		return this.interrupted;
 	}
 
-	/** Drops the spread under way, if any. */
+	/** Drops the spread under way, if any. What it saw so far stays seen, and in {@link #box}. */
 	void stop() {
 		this.running = false;
 		this.looks = null;
@@ -131,7 +137,31 @@ final class CaveSight {
 		this.queue[this.tail++] = start;
 		this.cells[start] |= VISITED;
 		this.visited = 1;
+		for (int i = 0; i < this.chunks.length; i++) {
+			this.chunks[i] = this.chunk(i);
+		}
 		this.running = true;
+		this.interrupted = false;
+	}
+
+	/** The chunk now at the cube's column {@code i}, null if none is loaded. */
+	private @Nullable Object chunk(int i) {
+		return this.level.getChunkSource().getChunk(this.sectionX + i % SECTIONS, this.sectionZ + i / SECTIONS, ChunkStatus.FULL, false);
+	}
+
+	/** Whether the chunks the spread started on are all still there, and block looks weren't reloaded. */
+	private boolean stillValid() {
+		if (BlockLooks.get() != this.looks) {
+			return false;
+		}
+		// A chunk that loads where there was none is let be: until then its blocks read as air, as a
+		// spread done at once before it loaded would have read them.
+		for (int i = 0; i < this.chunks.length; i++) {
+			if (this.chunks[i] != null && this.chunk(i) != this.chunks[i]) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -140,6 +170,11 @@ final class CaveSight {
 	 */
 	boolean run(long deadline) {
 		if (!this.running) {
+			return true;
+		}
+		if (!this.stillValid()) {
+			this.stop();
+			this.interrupted = true;
 			return true;
 		}
 		SeenBlocks seen = this.seen;
@@ -190,8 +225,8 @@ final class CaveSight {
 	}
 
 	/**
-	 * The box around the blocks the last finished spread saw that weren't seen before, as
-	 * {x0, y0, z0, x1, y1, z1}; x0 is {@code Integer.MAX_VALUE} if none.
+	 * The box around the blocks the last spread has seen that weren't seen before, so far if it's
+	 * still under way, as {x0, y0, z0, x1, y1, z1}; x0 is {@code Integer.MAX_VALUE} if none.
 	 */
 	int[] box() {
 		return this.box;

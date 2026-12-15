@@ -721,10 +721,7 @@ public final class MapSession {
 			this.updateUnderground(viewer);
 			if (!this.underground) {
 				this.caveLayer = TileKey.SURFACE;
-				// Back underground, sight starts again from where the player is then.
-				if (this.sight != null) {
-					this.sight.stop();
-				}
+				this.dropSight();
 			} else {
 				this.updateCaveLayer(viewer);
 				this.updateSight(viewer);
@@ -745,12 +742,8 @@ public final class MapSession {
 		long deadline = System.nanoTime() + CaveSight.BUDGET_NS;
 		CaveSight sight = this.sight;
 		if (sight != null && sight.running()) {
-			// The map's table changes when another map is picked for this world.
-			if (sight.seen() == this.map.seen()) {
-				this.continueSight(sight, deadline);
-				return;
-			}
-			sight.stop();
+			this.continueSight(sight, deadline);
+			return;
 		}
 		BlockLooks looks = BlockLooks.get();
 		BlockPos eye = BlockPos.containing(viewer.getEyePosition());
@@ -770,6 +763,25 @@ public final class MapSession {
 		if (!sight.run(deadline)) {
 			return;
 		}
+		if (sight.interrupted()) {
+			// Its chunks went or block looks were reloaded: look again from where the player is now.
+			this.lastSightOrigin = null;
+		}
+		this.revealed(sight);
+	}
+
+	/** Stops a spread under way: back underground, sight starts again from where the player is then. */
+	private void dropSight() {
+		CaveSight sight = this.sight;
+		if (sight != null && sight.running()) {
+			sight.stop();
+			this.lastSightOrigin = null;
+			this.revealed(sight);
+		}
+	}
+
+	/** Has the cave slices redrawn around what the spread newly saw. */
+	private void revealed(CaveSight sight) {
 		int[] box = sight.box();
 		if (Diorama.DEBUG) {
 			Diorama.LOGGER.info("Sight from {}: visited {}, newly seen box {}", this.lastSightOrigin, sight.visited(), java.util.Arrays.toString(box));
