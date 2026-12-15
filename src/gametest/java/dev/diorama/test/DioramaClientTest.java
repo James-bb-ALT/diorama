@@ -7277,7 +7277,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 		world.getServer().runCommand("effect give @a speed 60 0");
 		world.getServer().runCommand("effect give @a weakness 60 0");
 		context.waitTicks(20);
-		context.takeScreenshot("settings-04-below-effects");
+		context.takeScreenshot("settings-04-effects");
 		world.getServer().runCommand("effect clear @a");
 
 		// Hand-edited numbers out of range snap to valid ones, and the screen still opens.

@@ -62,6 +62,13 @@ final class BossBarTest {
 			context.waitTicks(5);
 			context.takeScreenshot("boss-bars-04-corner");
 			expectTop(context, wrong, MARGIN, "in the top-right corner beside three boss bars");
+			// With effects it still stays: their icons would be over the bars beside it, so they go under it.
+			world.getServer().runCommand("effect give @a haste 60 0 true");
+			world.getServer().runCommand("effect give @a weakness 60 0 true");
+			context.waitTicks(10);
+			context.takeScreenshot("boss-bars-04-corner-effects");
+			expectTop(context, wrong, MARGIN, "in the top-right corner beside three boss bars, with two effects");
+			world.getServer().runCommand("effect clear @a");
 
 			// From the left: up against the bars' end it stays, ten pixels over it it moves down.
 			int width = context.computeOnClient(mc -> mc.getWindow().getGuiScaledWidth());

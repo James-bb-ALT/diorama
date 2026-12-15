@@ -52,10 +52,12 @@ public final class MinimapHud implements HudElement {
 	private static final int HOTBAR_HALF_WIDTH = 91;
 	/** How far up from the screen's bottom the hotbar and the bars over it reach, armour included. */
 	private static final int HOTBAR_HEIGHT = 50;
-	/** Each status effect icon's width, and the height of a row of them, as the game draws them. */
+	/** Each status effect icon's width and height, and the step from one icon or row to the next, as the game draws them. */
+	private static final int EFFECT_SIZE = 24;
 	private static final int EFFECT_WIDTH = 25;
 	private static final int EFFECT_ROW = 26;
-	private static final int[] NO_EFFECTS = {0, 0};
+	/** Space between the minimap's frame or lines and the effect icons moved beside or under them. */
+	private static final int EFFECT_GAP = 4;
 	/** Half a boss bar's width and its height, as the game draws them midway across the top. */
 	private static final int BOSS_BAR_HALF_WIDTH = 91;
 	private static final int BOSS_BAR_HEIGHT = 5;
@@ -69,12 +71,19 @@ public final class MinimapHud implements HudElement {
 	private static final int INFO_COLOR = 0xFFFFFFFF;
 	/** The game time once it's dark enough for a bed, which can be earlier than the clock says in a storm. */
 	private static final int BED_TIME_COLOR = 0xFF9CC4FF;
-	/** Whether the game's effect icon drawing ran to the end since the minimap last looked (see EffectIconsMixin). */
-	private static boolean effectIconsDrawn;
 	/** The bottom of the lowest boss bar the game drew since the minimap last looked (see BossBarMixin), or 0 with none. */
 	private static int bossBarsBottom;
+	/** The bottom of the lowest boss bar on the last frame, for the effect icons, which the game draws before the bars. */
+	private static int lastBossBars;
 	/** Where the HUD minimap was last drawn: x, y, size, and its height with its lines. Null when it wasn't. */
 	private static int @Nullable [] shown;
+	/**
+	 * What the HUD minimap last covered, for the effect icons to keep clear of: its frame x0, y0,
+	 * x1, y1, then its lines the same way, or 0s with none. Null when it wasn't drawn.
+	 */
+	private static int @Nullable [] covered;
+	/** How far this frame's effect icons are moved, x and y (see EffectIconsMixin). */
+	private static final int[] effectShift = new int[2];
 	/** A size the position screen keeps the minimap at while it's dragged, or 0. */
 	private static int heldSize;
 
@@ -106,13 +115,13 @@ public final class MinimapHud implements HudElement {
 		Minecraft mc = Minecraft.getInstance();
 		Settings settings = Settings.get();
 		Screen screen = mc.gui.screen();
-		// The minimap comes after the vanilla HUD on every loader, so this is this frame's icons.
-		// Taken whether or not the minimap draws, so a frame with no icons can't reuse an old answer.
-		boolean effectIcons = effectIconsDrawn;
-		effectIconsDrawn = false;
+		// The minimap comes after the vanilla HUD on every loader, so these are this frame's bars.
+		// Taken whether or not the minimap draws, so a frame with no bars can't reuse an old answer.
 		int bossBars = bossBarsBottom;
 		bossBarsBottom = 0;
+		lastBossBars = bossBars;
 		shown = null;
+		covered = null;
 		// The position screen shows it over the world, even switched off, to be put in place.
 		boolean placing = screen instanceof MinimapPositionScreen;
 		//? if >=26.2 {
@@ -134,13 +143,24 @@ public final class MinimapHud implements HudElement {
 		}
 		// The enlarge key shows it bigger, growing away from the edges it's placed by.
 		int size = DioramaClient.minimapEnlarged() ? Math.round(settings.minimapSize * settings.minimapEnlarged / 100.0F) : settings.minimapSize;
-		int[] bounds = this.draw(graphics, partialTick, Anchor.of(settings), effectIcons ? effectCounts(mc.player) : NO_EFFECTS, bossBars, size);
+		int[] bounds = this.draw(graphics, partialTick, Anchor.of(settings), bossBars, size);
 		shown = new int[] {bounds[4], bounds[5], bounds[6], bounds[7]};
+		int x = bounds[4];
+		int y = bounds[5];
+		int mapSize = bounds[6];
+		boolean lines = bounds[3] > y + mapSize + 2;
+		covered = new int[] {x - 2, y - 2, x + mapSize + 2, y + mapSize + 2,
+			lines ? bounds[0] : 0, lines ? y + mapSize + 2 : 0, lines ? bounds[2] : 0, lines ? bounds[3] : 0};
 	}
 
 	/** Where the HUD minimap was drawn this frame: x, y, size, and its height with its lines. Null when it wasn't. */
 	public static int @Nullable [] shown() {
 		return shown;
+	}
+
+	/** What the HUD minimap covered this frame, its frame then its lines (see {@link #covered}), or null when it wasn't drawn. */
+	public static int @Nullable [] covered() {
+		return covered == null ? null : covered.clone();
 	}
 
 	/** Keeps the minimap at this size, or with 0 lets it fit itself again: the position screen holds it while it's dragged. */
@@ -174,7 +194,7 @@ public final class MinimapHud implements HudElement {
 		}
 		Settings settings = Settings.get();
 		boolean top = settings.minimapCorner == Settings.Corner.TOP_RIGHT || settings.minimapCorner == Settings.Corner.TOP_LEFT;
-		int[] bounds = this.draw(graphics, partialTick, new Anchor(true, top, false, MARGIN, MARGIN), NO_EFFECTS, 0, settings.minimapSize);
+		int[] bounds = this.draw(graphics, partialTick, new Anchor(true, top, false, MARGIN, MARGIN), 0, settings.minimapSize);
 		if (!settings.minimap) {
 			//? if <1.21.6 {
 			/*// Text sits a little above 0 and the GUI depth-tests, so lift the dimming over it.
@@ -223,11 +243,10 @@ public final class MinimapHud implements HudElement {
 
 	/**
 	 * Draws the minimap {@code wanted} pixels wide or less where {@code anchor} puts it, below the
-	 * status effect icons it would be over ({@code effects} is how many of each kind, see
-	 * {@link #effectCounts}) and below the boss bars, which reach down to {@code bossBars}. Returns what it covers, x0, y0, x1, y1, then the map's own x, y and
-	 * size, and its height with the lines under it.
+	 * boss bars, which reach down to {@code bossBars}. Returns what it covers, x0, y0, x1, y1, then
+	 * the map's own x, y and size, and its height with the lines under it.
 	 */
-	private int[] draw(GuiGraphicsExtractor graphics, float partialTick, Anchor anchor, int[] effects, int bossBars, int wanted) {
+	private int[] draw(GuiGraphicsExtractor graphics, float partialTick, Anchor anchor, int bossBars, int wanted) {
 		Minecraft mc = Minecraft.getInstance();
 		MapSession session = MapSession.get();
 		Entity viewer = MapSession.viewer();
@@ -238,7 +257,7 @@ public final class MinimapHud implements HudElement {
 		float text = TextSize.scale(settings.minimapTextSize);
 		// Each line is the game's text and a pixel of its shadow, with a pixel between lines.
 		int infoHeight = (int) Math.ceil(info.size() * 10 * text);
-		int[] placed = place(anchor, heldSize > 0 ? heldSize : wanted, heldSize <= 0, graphics.guiWidth(), graphics.guiHeight(), infoHeight, effects, bossBars);
+		int[] placed = place(anchor, heldSize > 0 ? heldSize : wanted, heldSize <= 0, graphics.guiWidth(), graphics.guiHeight(), infoHeight, bossBars);
 		int x = placed[0];
 		int y = placed[1];
 		int size = placed[2];
@@ -375,13 +394,13 @@ public final class MinimapHud implements HudElement {
 	 * Where the minimap goes on a {@code width} by {@code height} screen: its x, y and size. It
 	 * shrinks so it and its lines fit the screen and, placed low beside the hotbar, so it stays
 	 * beside it instead of growing over the hearts or hunger bar ({@code avoidHotbar}). It stays
-	 * below the rows of status effect icons it would be over: placed at the top it moves down,
-	 * placed at the bottom it grows up only to them. The same goes for the boss bars midway across
-	 * the top, whose lowest ends at {@code bossBars} (0 with none), when it would be over or under
-	 * them. Whatever the window or GUI scale did since it
-	 * was placed, it ends up on screen.
+	 * below the boss bars midway across the top, whose lowest ends at {@code bossBars} (0 with
+	 * none), when it would be over or under them: placed at the top it moves down, placed at the
+	 * bottom it grows up only to them. Status effect icons don't move it: they move out of its way
+	 * instead (see {@link #effectIconsShift}). Whatever the window or GUI scale did since it was
+	 * placed, it ends up on screen.
 	 */
-	static int[] place(Anchor anchor, int wanted, boolean avoidHotbar, int width, int height, int infoHeight, int[] effects, int bossBars) {
+	static int[] place(Anchor anchor, int wanted, boolean avoidHotbar, int width, int height, int infoHeight, int bossBars) {
 		// Enlarged on a tall, narrow window, it would otherwise reach past the far side.
 		int fitted = Math.min(wanted, width - 2 * MARGIN - 4);
 		if (!anchor.top()) {
@@ -395,14 +414,9 @@ public final class MinimapHud implements HudElement {
 			}
 		}
 		int size = Math.max(SMALLEST, fitted);
-		// Below each row of icons it reaches under; it can only get smaller from here, and further from them.
+		// Below the boss bars it reaches under; it can only get smaller from here, and further from them.
 		int top = MARGIN;
 		int right = x(anchor, size, width) + size + 2;
-		if (right > width - EFFECT_WIDTH * effects[1]) {
-			top = MARGIN + 2 * EFFECT_ROW;
-		} else if (right > width - EFFECT_WIDTH * effects[0]) {
-			top = MARGIN + EFFECT_ROW;
-		}
 		if (bossBars > 0 && right > width / 2 - BOSS_BAR_HALF_WIDTH && right - size - 4 < width / 2 + BOSS_BAR_HALF_WIDTH) {
 			top = Math.max(top, bossBars + MARGIN);
 		}
@@ -545,15 +559,105 @@ public final class MinimapHud implements HudElement {
 		bossBarsBottom = Math.max(bossBarsBottom, y + BOSS_BAR_HEIGHT);
 	}
 
-	/** Called when the game's own drawing of the status effect icons runs to the end, icons or not. */
-	public static void effectIconsDrawn() {
-		effectIconsDrawn = true;
+	/**
+	 * Called as the game starts drawing its status effect icons in the top-right corner, on a
+	 * {@code width} by {@code height} screen: works out how far to move them this frame (see
+	 * {@link #effectIconsShift}). The minimap is drawn after them, so this goes by where it was on
+	 * the last frame.
+	 */
+	public static void effectIconsStarting(int width, int height) {
+		Minecraft mc = Minecraft.getInstance();
+		int[] box = covered;
+		int[] shift = box == null || mc.player == null ? new int[2]
+			: effectIconsShift(effectCounts(mc.player), width, height, mc.isDemo() ? 16 : 1, box, lastBossBars);
+		effectShift[0] = shift[0];
+		effectShift[1] = shift[1];
+	}
+
+	/** Where the game's effect icon at {@code x} goes this frame. */
+	public static int effectIconX(int x) {
+		return x + effectShift[0];
+	}
+
+	/** Where the game's effect icon at {@code y} goes this frame. */
+	public static int effectIconY(int y) {
+		return y + effectShift[1];
+	}
+
+	/**
+	 * How far to move the game's status effect icons, x and y, so they stay clear of the minimap,
+	 * which stays where it's placed. The game draws them in the top-right corner, beneficial
+	 * ({@code counts[0]}) in a row from the right edge in at {@code top}, harmful ({@code counts[1]})
+	 * in a row under it. Clear of what the minimap {@code covered} (see {@link #covered}), they stay
+	 * where the game puts them. Over it, they move left along the top until they're beside it, as
+	 * JourneyMap moves them; where that's past the screen's left edge or over the boss bars, which
+	 * reach down to {@code bossBars}, they go under its lines instead, lined up with its right edge.
+	 */
+	static int[] effectIconsShift(int[] counts, int width, int height, int top, int[] covered, int bossBars) {
+		int[][] rows = new int[2][];
+		for (int row = 0; row < 2; row++) {
+			if (counts[row] > 0) {
+				int y = top + row * EFFECT_ROW;
+				rows[row] = new int[] {width - EFFECT_WIDTH * counts[row], y, width - 1, y + EFFECT_SIZE};
+			}
+		}
+		if (rows[0] == null && rows[1] == null) {
+			return new int[2];
+		}
+		int[][] boxes = covered[6] > covered[4] ? new int[][] {
+			{covered[0], covered[1], covered[2], covered[3]}, {covered[4], covered[5], covered[6], covered[7]}
+		} : new int[][] {{covered[0], covered[1], covered[2], covered[3]}};
+		boolean over = false;
+		for (int[] box : boxes) {
+			over |= hits(rows, 0, 0, box);
+		}
+		if (!over) {
+			return new int[2];
+		}
+		int bandTop = rows[0] != null ? rows[0][1] : rows[1][1];
+		int bandBottom = rows[1] != null ? rows[1][3] : rows[0][3];
+		int left = Math.min(rows[0] != null ? rows[0][0] : width, rows[1] != null ? rows[1][0] : width);
+		// Beside it: left of whatever of it is level with the rows.
+		int edge = width;
+		for (int[] box : boxes) {
+			if (box[1] < bandBottom && box[3] > bandTop) {
+				edge = Math.min(edge, box[0]);
+			}
+		}
+		int besideX = edge - EFFECT_GAP - (width - 1);
+		boolean besideFits = left + besideX >= 1;
+		boolean overBars = bossBars > 0 && hits(rows, besideX, 0, new int[] {width / 2 - BOSS_BAR_HALF_WIDTH, 0, width / 2 + BOSS_BAR_HALF_WIDTH, bossBars});
+		if (besideFits && !overBars) {
+			return new int[] {besideX, 0};
+		}
+		// Under it, the first row just below its lines.
+		int right = boxes[0][2];
+		int bottom = boxes[0][3];
+		for (int[] box : boxes) {
+			right = Math.max(right, box[2]);
+			bottom = Math.max(bottom, box[3]);
+		}
+		int underX = right - (width - 1);
+		int underY = bottom + EFFECT_GAP - bandTop;
+		if (left + underX >= 1 && bandBottom + underY <= height - 1) {
+			return new int[] {underX, underY};
+		}
+		return besideFits ? new int[] {besideX, 0} : new int[2];
+	}
+
+	/** Whether any of the rows of icons, moved by {@code dx} and {@code dy}, is over {@code box}. */
+	private static boolean hits(int[][] rows, int dx, int dy, int[] box) {
+		for (int[] row : rows) {
+			if (row != null && row[0] + dx < box[2] && row[2] + dx > box[0] && row[1] + dy < box[3] && row[3] + dy > box[1]) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
 	 * How many status effect icons vanilla draws in each of its rows in the top-right corner,
-	 * beneficial then harmful, each row from the right edge in. Only asked when the game did draw
-	 * them: a mod that moves or hides them leaves the corner free.
+	 * beneficial then harmful, each row from the right edge in.
 	 */
 	private static int[] effectCounts(LocalPlayer player) {
 		int beneficial = 0;
