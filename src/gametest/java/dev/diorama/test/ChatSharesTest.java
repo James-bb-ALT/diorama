@@ -99,17 +99,17 @@ final class ChatSharesTest {
 			}
 		}
 
-		// JourneyMap's line: names with a colon in quotes, commas and brackets as VoxelMap's
-		// look-alikes, the colour as hex; Diorama reads it all back. A long name with a prefix is cut
+		// JourneyMap's line: a name's commas, colons and brackets as look-alikes, so no reader needs
+		// quotes, and the colour as hex; Diorama reads it all back. A long name with a prefix is cut
 		// until the line fits chat.
 		Waypoint mine = new Waypoint("Mine: east, [2]", 5, -30, 6, "minecraft:the_nether", 0xFF3DA5FF);
 		String journeyMap = WaypointShare.message(mine, Settings.ShareFormat.JOURNEYMAP, "").orElseThrow();
-		expect(journeyMap, "[name:\"Mine: east﹐ ⟦2⟧\", x:5, y:-30, z:6, dim:minecraft:the_nether, color:#3da5ff]");
+		expect(journeyMap, "[name:Mine\uFE55 east\uFE50 \u27E62\u27E7, x:5, y:-30, z:6, dim:minecraft:the_nether, color:#3da5ff]");
 		WaypointShare.Shared back = WaypointShare.parse(journeyMap).orElseThrow(() -> new AssertionError("Couldn't read back " + journeyMap));
 		if (!back.equals(new WaypointShare.Shared("Mine: east, [2]", "", 5, -30, 6, 0x3DA5FF, "minecraft:the_nether"))) {
 			wrong.add(journeyMap + " was read back as " + back);
 		}
-		// Double quotes in a name can't be told from the ones around it: they go as single ones.
+		// Double quotes in a name would read as a quoted name in JourneyMap: they go as single ones.
 		for (String quoted : new String[] {"\"Base", "\"Base\"", "Mine: \"east\""}) {
 			String sent = WaypointShare.message(new Waypoint(quoted, 1, 64, 2, "minecraft:overworld", 0xFF3DA5FF), Settings.ShareFormat.JOURNEYMAP, "").orElseThrow();
 			String read = WaypointShare.parse(sent).map(WaypointShare.Shared::name).orElse(null);
@@ -127,6 +127,12 @@ final class ChatSharesTest {
 				wrong.add(format + " with a long prefix gave " + cut);
 			}
 		}
+		// A name cut to nothing (half an emoji) isn't sent: the player is told it doesn't fit.
+		Waypoint tight = new Waypoint("\uD83D\uDE00", -29_999_000, 64, 29_999_000, "a:" + "b".repeat(178), 0xFF000000);
+		Optional<String> nameless = WaypointShare.message(tight, Settings.ShareFormat.XAERO, "!");
+		if (nameless.isPresent()) {
+			wrong.add("a share with no name left was sent: " + nameless.get());
+		}
 		if (!wrong.isEmpty()) {
 			throw new AssertionError("Sharing in chat: " + String.join("; ", wrong));
 		}
@@ -135,9 +141,9 @@ final class ChatSharesTest {
 		// [Add] link, which opens the waypoint as it was shared.
 		Waypoint base = new Waypoint("Base, north", 120, 64, -340, "minecraft:overworld", 0xFFFFC53D);
 		share(context, base, Settings.ShareFormat.JOURNEYMAP, "");
-		GuiMessage jm = waitForLine(context, "[name:Base﹐ north,");
-		expect(jm.content().getString(), "<" + player + "> [name:Base﹐ north, x:120, y:64, z:-340, dim:minecraft:overworld, color:#ffc53d] [Add]");
-		DioramaClientTest.addFromChat(context, "[name:Base﹐ north,", List.of("Base, north", "120", "64", "-340"), "#FFC53D", "minecraft:overworld", "chat-shares-03-add-journeymap");
+		GuiMessage jm = waitForLine(context, "[name:Base\uFE50 north,");
+		expect(jm.content().getString(), "<" + player + "> [name:Base\uFE50 north, x:120, y:64, z:-340, dim:minecraft:overworld, color:#ffc53d] [Add]");
+		DioramaClientTest.addFromChat(context, "[name:Base\uFE50 north,", List.of("Base, north", "120", "64", "-340"), "#FFC53D", "minecraft:overworld", "chat-shares-03-add-journeymap");
 
 		share(context, new Waypoint("Camp", 30, 70, 40, "minecraft:overworld", 0xFF3DA5FF), Settings.ShareFormat.XAERO, "!");
 		expect(waitForLine(context, "!Camp (").content().getString(), "<" + player + "> !Camp (30, 70, 40, Overworld) [Add]");

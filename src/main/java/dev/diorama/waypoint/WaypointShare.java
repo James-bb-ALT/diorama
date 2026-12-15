@@ -126,32 +126,27 @@ public final class WaypointShare {
 			encoded = encode(name);
 		}
 		String line = "xaero-waypoint:" + encoded + tail;
-		return line.length() > room ? Optional.empty() : Optional.of(line);
+		// Cut to nothing (half an emoji left), it's no waypoint any reader takes.
+		return name.isEmpty() || line.length() > room ? Optional.empty() : Optional.of(line);
 	}
 
 	/**
 	 * The waypoint as JourneyMap writes one, which VoxelMap reads too and anyone can read:
-	 * {@code [name:Base, x:120, y:64, z:-340, dim:minecraft:overworld, color:#ffc53d]}. The name is
-	 * in quotes only when it has a colon, which JourneyMap reads only in quotes; its own double quotes
-	 * become single ones, as no reader can tell them from the quotes around it. Its commas and brackets
-	 * are VoxelMap's look-alikes, which VoxelMap and Diorama read back. JourneyMap passes the colour
-	 * over.
+	 * {@code [name:Base, x:120, y:64, z:-340, dim:minecraft:overworld, color:#ffc53d]}. Its name's
+	 * commas and brackets are VoxelMap's look-alikes, which VoxelMap and Diorama read back, and its
+	 * colons the small colon beside VoxelMap's small comma, which Diorama reads back: JourneyMap reads a
+	 * real colon only in quotes, which VoxelMap would keep in the name. Its double quotes become single
+	 * ones, which JourneyMap doesn't take for a quoted name. JourneyMap passes the colour over.
 	 */
 	private static Optional<String> bracketedLine(Waypoint waypoint, int room) {
 		String tail = ", x:" + waypoint.x + ", y:" + waypoint.y + ", z:" + waypoint.z + ", dim:" + waypoint.dimension
 			+ ", color:#" + String.format(Locale.ROOT, "%06x", waypoint.color & 0xFFFFFF) + "]";
-		String name = sharedName(waypoint).replace('"', '\'').replace(',', '\uFE50').replace('[', '\u27E6').replace(']', '\u27E7');
-		String written = bracketedName(name);
-		while ("[name:".length() + written.length() + tail.length() > room && name.length() > 1) {
+		String name = sharedName(waypoint).replace('"', '\'').replace(',', '\uFE50').replace(':', '\uFE55').replace('[', '\u27E6').replace(']', '\u27E7');
+		while ("[name:".length() + name.length() + tail.length() > room && name.length() > 1) {
 			name = cut(name, name.length() - 1).trim();
-			written = bracketedName(name);
 		}
-		String line = "[name:" + written + tail;
-		return line.length() > room ? Optional.empty() : Optional.of(line);
-	}
-
-	private static String bracketedName(String name) {
-		return name.indexOf(':') >= 0 ? "\"" + name + "\"" : name;
+		String line = "[name:" + name + tail;
+		return name.isEmpty() || line.length() > room ? Optional.empty() : Optional.of(line);
 	}
 
 	/** A waypoint's name as chat may carry it, never empty. */
@@ -284,7 +279,7 @@ public final class WaypointShare {
 				return null;
 			}
 			if (close >= 0) {
-				value = text.substring(at + 1, close).replace('\uFE50', ',').replace('\u27E6', '[').replace('\u27E7', ']');
+				value = text.substring(at + 1, close).replace('\uFE50', ',').replace('\uFE55', ':').replace('\u27E6', '[').replace('\u27E7', ']');
 				at = close + 1;
 			} else {
 				int stop = at;
@@ -293,7 +288,7 @@ public final class WaypointShare {
 				}
 				value = text.substring(at, stop).trim();
 				if (name.equals("name")) {
-					value = value.replace('\uFE50', ',').replace('\u27E6', '[').replace('\u27E7', ']');
+					value = value.replace('\uFE50', ',').replace('\uFE55', ':').replace('\u27E6', '[').replace('\u27E7', ']');
 				}
 				at = stop;
 			}
