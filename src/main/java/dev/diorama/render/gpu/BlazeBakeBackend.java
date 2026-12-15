@@ -741,8 +741,11 @@ final class BlazeBakeBackend implements BakeBackend {
 		/** {@link #written} if it holds {@code bytes}, else a new one: the next power of two that does, at least a megabyte. */
 		GpuBuffer written(GpuDevice device, long bytes) {
 			if (this.written == null || this.written.size() < bytes) {
-				if (this.written != null) {
-					this.written.close();
+				// Forgotten before it's closed: if the new one can't be made, the next bake asks again.
+				GpuBuffer small = this.written;
+				this.written = null;
+				if (small != null) {
+					small.close();
 				}
 				long size = Math.max(1L << 20, Long.highestOneBit(Math.max(1, bytes - 1)) << 1);
 				this.written = device.createBuffer(() -> "Diorama bake data", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, size);
