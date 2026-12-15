@@ -27,7 +27,11 @@ import org.jspecify.annotations.Nullable;
  * work, and a player flying through caves or the Nether starts one every tick. So a spread runs
  * for at most {@link #BUDGET_NS} a tick and carries on from where it stopped the next tick. It
  * stops early if a chunk under it unloads or is replaced, as after a teleport: the game reads an
- * unloaded block as air, so carrying on would see through walls that were there.
+ * unloaded block as air, so carrying on would see through walls that were there. It also stops
+ * if a block it read as open turns solid: every line it finds clear then runs only through
+ * blocks open as it finds it, so a door closing on one side of a room while a wall opens on the
+ * other can't show the room through both. Blocks turning open need nothing: one it read as solid
+ * keeps hiding what's behind it until the next spread.
  */
 final class CaveSight {
 	static final int RADIUS = 24;
@@ -79,6 +83,8 @@ final class CaveSight {
 	private int visited;
 	private boolean running;
 	private boolean interrupted;
+	/** A block the spread read as open has turned solid, or a chunk under it was sent again. */
+	private boolean changed;
 	private final int[] box = new int[6];
 
 	CaveSight(ClientLevel level) {
@@ -142,6 +148,35 @@ final class CaveSight {
 		}
 		this.running = true;
 		this.interrupted = false;
+		this.changed = false;
+	}
+
+	/** A block changed in the world. Client thread. */
+	void blockChanged(BlockPos at, BlockState state) {
+		if (!this.running) {
+			return;
+		}
+		int dx = at.getX() - this.eyeX;
+		int dy = at.getY() - this.eyeY;
+		int dz = at.getZ() - this.eyeZ;
+		if (Math.abs(dx) > RADIUS || Math.abs(dy) > RADIUS || Math.abs(dz) > RADIUS) {
+			return;
+		}
+		if ((this.cells[index(dx, dy, dz)] & KIND) == OPEN && this.kind(state) == SOLID) {
+			this.changed = true;
+		}
+	}
+
+	/**
+	 * The server sent a chunk. One that was there when the spread started got new blocks in place,
+	 * any of which may have closed; one where there was none is let be, as {@link #stillValid} says.
+	 */
+	void chunkLoaded(int chunkX, int chunkZ) {
+		int i = (chunkZ - this.sectionZ) * SECTIONS + chunkX - this.sectionX;
+		if (this.running && chunkX - this.sectionX >= 0 && chunkX - this.sectionX < SECTIONS && chunkZ - this.sectionZ >= 0
+			&& chunkZ - this.sectionZ < SECTIONS && this.chunks[i] != null) {
+			this.changed = true;
+		}
 	}
 
 	/** The chunk now at the cube's column {@code i}, null if none is loaded. */
@@ -149,9 +184,9 @@ final class CaveSight {
 		return this.level.getChunkSource().getChunk(this.sectionX + i % SECTIONS, this.sectionZ + i / SECTIONS, ChunkStatus.FULL, false);
 	}
 
-	/** Whether the chunks the spread started on are all still there, and block looks weren't reloaded. */
+	/** Whether nothing the spread read has closed or gone since it started, and block looks weren't reloaded. */
 	private boolean stillValid() {
-		if (BlockLooks.get() != this.looks) {
+		if (this.changed || BlockLooks.get() != this.looks) {
 			return false;
 		}
 		// A chunk that loads where there was none is let be: until then its blocks read as air, as a
@@ -311,7 +346,10 @@ final class CaveSight {
 	}
 
 	private byte read(int x, int y, int z) {
-		BlockState state = this.level.getBlockState(this.pos.set(x, y, z));
+		return this.kind(this.level.getBlockState(this.pos.set(x, y, z)));
+	}
+
+	private byte kind(BlockState state) {
 		if (state == this.lastState) {
 			return this.lastKind;
 		}

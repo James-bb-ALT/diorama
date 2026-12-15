@@ -343,6 +343,9 @@ public final class MapSession {
 		}
 		int cx = chunk.getPos().x();
 		int cz = chunk.getPos().z();
+		if (session.sight != null) {
+			session.sight.chunkLoaded(cx, cz);
+		}
 		if (SubLevels.holds(level, cx, cz)) {
 			SubLevels.edited(cx, cz);
 			return;
@@ -389,6 +392,9 @@ public final class MapSession {
 		// Only a change no side shows: the snapshot is kept for every facing the map can turn to.
 		if (looks != null && sameFromEverySide(looks, oldState, newState)) {
 			return;
+		}
+		if (current.sight != null) {
+			current.sight.blockChanged(pos, newState);
 		}
 		if (DEBUG_CHANGES) {
 			CHANGE_TALLY.merge(oldState.getBlock() + " -> " + newState.getBlock(), 1, Integer::sum);
@@ -764,7 +770,8 @@ public final class MapSession {
 			return;
 		}
 		if (sight.interrupted()) {
-			// Its chunks went or block looks were reloaded: look again from where the player is now.
+			// Its chunks went, a block it read as open closed, or block looks were reloaded: look again
+			// from where the player is now.
 			this.lastSightOrigin = null;
 		}
 		this.revealed(sight);
