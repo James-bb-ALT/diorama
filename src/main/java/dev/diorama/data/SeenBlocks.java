@@ -51,16 +51,32 @@ public final class SeenBlocks {
 
 	public boolean isSeen(int x, int y, int z) {
 		long[] bits = this.sections.get(SectionPos.asLong(x >> 4, y >> 4, z >> 4));
-		if (bits == null) {
-			return false;
-		}
-		int i = index(x, y, z);
-		return (bits[i >>> 6] & (1L << i)) != 0;
+		return bits != null && isSeen(bits, x, y, z);
 	}
 
 	/** Marks a block seen; true if it wasn't before. */
 	public boolean markSeen(int x, int y, int z) {
-		long[] bits = this.sections.computeIfAbsent(SectionPos.asLong(x >> 4, y >> 4, z >> 4), k -> new long[64]);
+		return this.markSeen(this.sectionToMark(SectionPos.asLong(x >> 4, y >> 4, z >> 4)), x, y, z);
+	}
+
+	/** The bits of the section at {@code key} ({@link SectionPos#asLong}); null if none of it is seen. */
+	public long @Nullable [] section(long key) {
+		return this.sections.get(key);
+	}
+
+	/** The bits of the section at {@code key}, made if none of it is seen yet, for {@link #markSeen(long[], int, int, int)}. */
+	public long[] sectionToMark(long key) {
+		return this.sections.computeIfAbsent(key, k -> new long[64]);
+	}
+
+	/** Whether a block is seen, given its section's bits from {@link #section}. */
+	public static boolean isSeen(long[] bits, int x, int y, int z) {
+		int i = index(x, y, z);
+		return (bits[i >>> 6] & (1L << i)) != 0;
+	}
+
+	/** {@link #markSeen(int, int, int)} with the block's section bits from {@link #sectionToMark}. */
+	public boolean markSeen(long[] bits, int x, int y, int z) {
 		int i = index(x, y, z);
 		long mask = 1L << i;
 		if ((bits[i >>> 6] & mask) != 0) {

@@ -343,6 +343,9 @@ public final class MapSession {
 		}
 		int cx = chunk.getPos().x();
 		int cz = chunk.getPos().z();
+		if (session.sight != null) {
+			session.sight.chunkLoaded(cx, cz, chunk);
+		}
 		if (SubLevels.holds(level, cx, cz)) {
 			SubLevels.edited(cx, cz);
 			return;
@@ -389,6 +392,9 @@ public final class MapSession {
 		// Only a change no side shows: the snapshot is kept for every facing the map can turn to.
 		if (looks != null && sameFromEverySide(looks, oldState, newState)) {
 			return;
+		}
+		if (current.sight != null) {
+			current.sight.blockChanged(pos, newState);
 		}
 		if (DEBUG_CHANGES) {
 			CHANGE_TALLY.merge(oldState.getBlock() + " -> " + newState.getBlock(), 1, Integer::sum);
@@ -721,6 +727,7 @@ public final class MapSession {
 			this.updateUnderground(viewer);
 			if (!this.underground) {
 				this.caveLayer = TileKey.SURFACE;
+				this.dropSight();
 			} else {
 				this.updateCaveLayer(viewer);
 				this.updateSight(viewer);
@@ -732,8 +739,18 @@ public final class MapSession {
 	private int sightCooldown;
 	private @Nullable CaveSight sight;
 
-	/** Marks the blocks the player can see (see {@link CaveSight}) when their eyes move to a new block. */
+	/**
+	 * Marks the blocks the player can see (see {@link CaveSight}) when their eyes move to a new block.
+	 * A spread that takes longer than its time a tick carries on the next tick, and a new one waits
+	 * for it.
+	 */
 	private void updateSight(Entity viewer) {
+		long deadline = System.nanoTime() + CaveSight.BUDGET_NS;
+		CaveSight sight = this.sight;
+		if (sight != null && sight.running()) {
+			this.continueSight(sight, deadline);
+			return;
+		}
 		BlockLooks looks = BlockLooks.get();
 		BlockPos eye = BlockPos.containing(viewer.getEyePosition());
 		if (looks == null || eye.equals(this.lastSightOrigin) && this.sightCooldown-- > 0) {
@@ -741,12 +758,40 @@ public final class MapSession {
 		}
 		this.lastSightOrigin = eye;
 		this.sightCooldown = 40;
-		if (this.sight == null) {
-			this.sight = new CaveSight(this.level);
+		if (sight == null) {
+			sight = this.sight = new CaveSight(this.level);
 		}
-		int[] box = this.sight.spread(looks, viewer.getEyePosition(), this.map.seen());
+		sight.start(looks, viewer.getEyePosition(), this.map.seen());
+		this.continueSight(sight, deadline);
+	}
+
+	private void continueSight(CaveSight sight, long deadline) {
+		if (!sight.run(deadline)) {
+			return;
+		}
+		if (sight.interrupted()) {
+			// Its chunks went, a block it read as open closed, or block looks were reloaded: look again
+			// from where the player is now.
+			this.lastSightOrigin = null;
+		}
+		this.revealed(sight);
+	}
+
+	/** Stops a spread under way: back underground, sight starts again from where the player is then. */
+	private void dropSight() {
+		CaveSight sight = this.sight;
+		if (sight != null && sight.running()) {
+			sight.stop();
+			this.lastSightOrigin = null;
+			this.revealed(sight);
+		}
+	}
+
+	/** Has the cave slices redrawn around what the spread newly saw. */
+	private void revealed(CaveSight sight) {
+		int[] box = sight.box();
 		if (Diorama.DEBUG) {
-			Diorama.LOGGER.info("Sight from {}: visited {}, newly seen box {}", eye, this.sight.visited(), java.util.Arrays.toString(box));
+			Diorama.LOGGER.info("Sight from {}: visited {}, newly seen box {}", this.lastSightOrigin, sight.visited(), java.util.Arrays.toString(box));
 		}
 		if (box[0] != Integer.MAX_VALUE) {
 			this.map.revealed(box[0], box[1], box[2], box[3], box[4], box[5]);
