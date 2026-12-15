@@ -53,13 +53,14 @@ vec3 mix_water(vec3 under, vec4 water, float depth) {
 }
 
 // The average camera depth of a pixel's known samples, or -1 when none are known. Pixels are
-// counted from the scene's one-pixel border, so the tile's own run from 1 to 512.
+// counted from the scene's one-pixel border, so the tile's own run from 1 to 512. A bake with no
+// face of an unknown chunk has every sample known, and saves reading that (Has.w).
 float pixel_depth(ivec2 pixel) {
     float sum = 0.0;
     int known = 0;
     for (int i = 0; i < 4; i++) {
         ivec2 s = pixel * 2 + ivec2(i & 1, i >> 1);
-        if (texelFetch(SceneColor, s, 0).a > 0.5) {
+        if (Has.w < 0.5 || texelFetch(SceneColor, s, 0).a > 0.5) {
             sum += bake_depth(texelFetch(SceneDepth, s, 0).r);
             known++;
         }
@@ -70,11 +71,14 @@ float pixel_depth(ivec2 pixel) {
 // Blocks of water in front of what each sample hit, averaged over the pixel's known samples
 // (0 for a sample with none), as TileBaker.mixWater counts them.
 float pixel_water(ivec2 pixel) {
+    if (Has.y < 0.5) {
+        return 0.0;
+    }
     float sum = 0.0;
     int known = 0;
     for (int i = 0; i < 4; i++) {
         ivec2 s = pixel * 2 + ivec2(i & 1, i >> 1);
-        if (texelFetch(SceneColor, s, 0).a > 0.5) {
+        if (Has.w < 0.5 || texelFetch(SceneColor, s, 0).a > 0.5) {
             float window = texelFetch(SceneDepth, s, 0).r;
             float waterWindow = texelFetch(WaterDepth, s, 0).r;
             if (waterWindow > 0.0 && waterWindow >= window) {
@@ -117,7 +121,7 @@ void main() {
         bool nothing = aux.b > 0.5;
         float window = texelFetch(SceneDepth, s, 0).r;
         vec3 c = scene.rgb;
-        if (!nothing) {
+        if (!nothing && Has.x > 0.5) {
             vec4 tint = texelFetch(Tint, s, 0);
             if (tint.a < 1.0) {
                 // The tracer lights the plants and glass it passed by the surface's own light.
@@ -125,7 +129,7 @@ void main() {
                 c = c * tint.a + tint.rgb * light;
             }
         }
-        float waterWindow = texelFetch(WaterDepth, s, 0).r;
+        float waterWindow = Has.y > 0.5 ? texelFetch(WaterDepth, s, 0).r : 0.0;
         // Reversed depth: water in front of what was hit has the larger value.
         if (waterWindow > 0.0 && waterWindow >= window) {
             float surface = bake_depth(waterWindow);

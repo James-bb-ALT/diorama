@@ -37,6 +37,10 @@ layout(std140) uniform DioramaBake {
     vec4 Lid;
     // Under a roof: the fog's light, and the most light a biome's fog colour may have before it.
     vec4 HazeLight;
+    // 1 where the bake has any: plants and glass, water, shadow casters, faces of chunks the map has
+    // no data for. A pass with nothing to draw isn't run, so its target still holds the last bake's
+    // and mustn't be read: Tint, WaterColor and WaterDepth, ShadowMap.
+    vec4 Has;
 };
 
 #ifdef VOXEL_WALK
@@ -51,38 +55,49 @@ const uint SECTION_UNKNOWN = 0xFFFFFFFEu;
 const uint SECTION_EMPTY = 0xFFFFFFFFu;
 
 uint voxel(int i) {
-    return texelFetch(Voxels, ivec2(i % VOXEL_WIDTH, i / VOXEL_WIDTH), 0).r;
+    return texelFetch(Voxels, ivec2(i & (VOXEL_WIDTH - 1), i >> 12), 0).r;
 }
 
-// 1 if the block is solid, 0 if not, -1 in a chunk the map has no data for. With cubesOnly a
-// smaller block counts as open.
-int solid_at(ivec3 c, bool cubesOnly) {
-    ivec3 s = (c >> 4) - VoxelOrigin.xyz;
+// The table's entry for section s, counted from the table's first: where its bits are,
+// SECTION_UNKNOWN in a chunk the map has no data for, SECTION_EMPTY with no solid block in it or
+// outside the table.
+uint section_entry(ivec3 s) {
     if (any(lessThan(s, ivec3(0))) || any(greaterThanEqual(s, VoxelSize.xyz))) {
-        return 0;
+        return SECTION_EMPTY;
     }
-    uint entry = voxel((s.y * VoxelSize.z + s.z) * VoxelSize.x + s.x);
-    if (entry == SECTION_EMPTY) {
-        return 0;
-    }
-    if (entry == SECTION_UNKNOWN) {
-        return -1;
-    }
+    return voxel((s.y * VoxelSize.z + s.z) * VoxelSize.x + s.x);
+}
+
+// Whether the block at c is solid, in a section with bits at entry. With cubesOnly a smaller
+// block counts as open. word is the word of bits at wordAt, read here when the block's is another.
+bool solid_in(uint entry, ivec3 c, bool cubesOnly, inout int wordAt, inout uint word) {
     int i = ((c.y & 15) << 8) | ((c.z & 15) << 4) | (c.x & 15);
-    int words = int(entry & 0x7FFFFFFFu);
-    uint bit = (voxel(words + (i >> 5)) >> uint(i & 31)) & 1u;
-    if (bit != 0u && cubesOnly && (entry & 0x80000000u) != 0u) {
-        bit &= ~(voxel(words + 128 + (i >> 5)) >> uint(i & 31)) & 1u;
+    int at = int(entry & 0x7FFFFFFFu) + (i >> 5);
+    if (at != wordAt) {
+        wordAt = at;
+        word = voxel(at);
     }
-    return int(bit);
+    uint bit = (word >> uint(i & 31)) & 1u;
+    if (bit != 0u && cubesOnly && (entry & 0x80000000u) != 0u) {
+        bit &= ~(voxel(at + 128) >> uint(i & 31)) & 1u;
+    }
+    return bit != 0u;
 }
 
 // TileBaker.blocked: walks from o along d for up to dist blocks; true if a solid block is in the
 // way. A smaller block counts as a cube, or with cubesOnly as open.
+//
+// Reading the table is most of what a walk costs, so a section's entry is read once for all the
+// steps in it, which in the open sky is all there is to read, and a word of bits once for the
+// blocks it holds.
 bool blocked(vec3 o, vec3 d, float dist, int steps, bool cubesOnly) {
     ivec3 c = ivec3(floor(o));
     int top = VoxelOrigin.w;
-    if (c.y < top && solid_at(c, cubesOnly) == 1) {
+    ivec3 section = (c >> 4) - VoxelOrigin.xyz;
+    uint entry = section_entry(section);
+    int wordAt = -1;
+    uint word = 0u;
+    if (c.y < top && entry < SECTION_UNKNOWN && solid_in(entry, c, cubesOnly, wordAt, word)) {
         return true;
     }
     ivec3 st = ivec3(d.x > 0.0 ? 1 : -1, d.y > 0.0 ? 1 : -1, d.z > 0.0 ? 1 : -1);
@@ -109,11 +124,15 @@ bool blocked(vec3 o, vec3 d, float dist, int steps, bool cubesOnly) {
         if (c.y >= top) {
             return false;
         }
-        int s = solid_at(c, cubesOnly);
-        if (s < 0) {
+        ivec3 s = (c >> 4) - VoxelOrigin.xyz;
+        if (s != section) {
+            section = s;
+            entry = section_entry(s);
+        }
+        if (entry == SECTION_UNKNOWN) {
             return false;
         }
-        if (s == 1) {
+        if (entry != SECTION_EMPTY && solid_in(entry, c, cubesOnly, wordAt, word)) {
             return true;
         }
     }

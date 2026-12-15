@@ -78,7 +78,8 @@ float caster_gap(vec3 p) {
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
         return 0.0;
     }
-    float occluder = mix(SunScale.z, SunScale.w, texture(ShadowMap, uv).r);
+    // With no casters the shadow map wasn't drawn: it would have been all its farthest depth.
+    float occluder = mix(SunScale.z, SunScale.w, Has.z > 0.5 ? texture(ShadowMap, uv).r : 0.0);
     return occluder - dot(p, SunDir.xyz);
 }
 

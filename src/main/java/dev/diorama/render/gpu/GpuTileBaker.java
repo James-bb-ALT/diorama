@@ -20,8 +20,8 @@ import org.lwjgl.system.MemoryUtil;
  *
  * <p>A bake is a few passes on the render thread:
  * <ol>
- *   <li>sky occlusion at every face corner, into a texture: the tracer's rays against the solid
- *   blocks around the tile, which the mesher packs;</li>
+ *   <li>sky occlusion at every block corner its faces meet at, into a texture: the tracer's rays
+ *   against the solid blocks around the tile, which the mesher packs;</li>
  *   <li>a shadow map from the sun;</li>
  *   <li>the solid faces into a colour and depth target twice the tile's size, so each pixel gets
  *   four samples like the tracer's, with a second target for overlay bits and what the
@@ -54,18 +54,23 @@ public final class GpuTileBaker {
 	/** The tile plus a pixel all round, which outlines compare against, at two samples each way. */
 	static final int SCENE = (Projection.TILE_PIXELS + 2) * 2;
 	static final int SHADOW_SIZE = 2048;
-	/** The sky texture holds a slot per face corner; see {@code bake.vsh}. */
+	/** The sky texture holds a slot per block corner the faces read sky occlusion at; see {@link SkyCorners}. */
 	static final int SKY_WIDTH = 2048;
 	static final int SKY_HEIGHT = 1024;
 	/** The voxel texture holds the mesher's packed solid bits, a word per texel. */
 	static final int VOXEL_WIDTH = 4096;
 	static final int VOXEL_HEIGHT = 512;
-	/** A face: cell and face (4 shorts), colour, occlusion, light (4 bytes each), sky slot, box (2 ints), haze (4 ints). */
-	static final int FACE_BYTES = 48;
+	/** A face: cell and face (4 shorts), colour, occlusion, light (4 bytes each), its corners' sky slots (4 ints), box (2 ints), haze (4 ints). */
+	static final int FACE_BYTES = 60;
 	/** A shadow caster: cell and face (4 shorts), box (2 ints). */
 	static final int CASTER_BYTES = 16;
-	/** The uniform block, {@code include/bake.glsl}: eleven vec4s, four jitters, the mode, two ivec4s, 13 sky rays, two vec4s for under a roof. */
-	static final int UBO_SIZE = (11 + 4 + 1 + 2 + 13 + 2) * 16;
+	/** A sky slot's block corner: x, y, z and a spare (4 shorts). */
+	static final int SKY_CORNER_BYTES = 8;
+	/**
+	 * The uniform block, {@code include/bake.glsl}: eleven vec4s, four jitters, the mode, two ivec4s, 13 sky rays, two vec4s for under a
+	 * roof, and what the bake has.
+	 */
+	static final int UBO_SIZE = (11 + 4 + 1 + 2 + 13 + 2 + 1) * 16;
 
 	/**
 	 * A drawn tile whose pixels haven't come back after this long and this many frames isn't
@@ -370,6 +375,59 @@ public final class GpuTileBaker {
 		return String.format(java.util.Locale.ROOT, "%.2f", total.get() / (double) n / 1e6);
 	}
 
+	/**
+	 * Numbers the block corners a tile's faces read sky occlusion at. About 2.7 faces meet at each,
+	 * so a slot of the sky texture per corner, not four per face, leaves the GPU that many fewer to
+	 * work out, each thirteen rays through the voxels.
+	 *
+	 * <p>Only the corners met last are remembered. Faces come in the mesher's order, neighbours
+	 * close together, so that finds nearly every corner met before: it takes about a hundredth more
+	 * slots than there are corners, and a corner with two slots is only worked out twice.
+	 */
+	private static final class SkyCorners {
+		private static final int REMEMBERED_BITS = 14;
+		private static final ThreadLocal<SkyCorners> OF_THREAD = ThreadLocal.withInitial(SkyCorners::new);
+		/** The corner remembered at each place, x, y and z 16 bits each, and its slot. */
+		private final long[] remembered = new long[1 << REMEMBERED_BITS];
+		private final int[] slots = new int[1 << REMEMBERED_BITS];
+		/** Every slot's corner, in slot order. */
+		private long[] corners = new long[1 << 16];
+		int count;
+
+		/** This thread's, with no corners yet. */
+		static SkyCorners start() {
+			SkyCorners corners = OF_THREAD.get();
+			// No corner is -1: the top 16 bits of one are clear.
+			java.util.Arrays.fill(corners.remembered, -1L);
+			corners.count = 0;
+			return corners;
+		}
+
+		/** The slot of the corner at tile-local (x, y, z). */
+		int slot(int x, int y, int z) {
+			long corner = x & 0xFFFFL | (y & 0xFFFFL) << 16 | (z & 0xFFFFL) << 32;
+			int at = (int) (corner * 0x9E3779B97F4A7C15L >>> 64 - REMEMBERED_BITS);
+			if (this.remembered[at] == corner) {
+				return this.slots[at];
+			}
+			if (this.count == this.corners.length) {
+				this.corners = java.util.Arrays.copyOf(this.corners, this.count * 2);
+			}
+			this.remembered[at] = corner;
+			this.slots[at] = this.count;
+			this.corners[this.count] = corner;
+			return this.count++;
+		}
+
+		/** The corners for the sky pass, {@link #SKY_CORNER_BYTES} each: x, y, z and the spare, as a corner is kept. The caller frees it. */
+		ByteBuffer pack() {
+			ByteBuffer out = MemoryUtil.memAlloc(Math.max(1, this.count * SKY_CORNER_BYTES)).order(ByteOrder.LITTLE_ENDIAN);
+			out.asLongBuffer().put(this.corners, 0, this.count);
+			out.limit(this.count * SKY_CORNER_BYTES);
+			return out;
+		}
+	}
+
 	/** One tile on its way: its packed faces and uniforms, made on the thread that submitted it. */
 	static final class Job {
 		final GpuMesher.Mesh mesh;
@@ -386,10 +444,14 @@ public final class GpuTileBaker {
 		final int tintedCount;
 		final int waterCount;
 		final int casterCount;
+		/** Slots of the sky texture this bake fills. */
+		final int skyCornerCount;
 		/** Rows of the voxel texture this bake fills. */
 		final int voxelRows;
 		@Nullable ByteBuffer faces;
 		@Nullable ByteBuffer casters;
+		/** The block corner of each sky slot, or null in views without sky occlusion. */
+		@Nullable ByteBuffer skyCorners;
 		@Nullable ByteBuffer uniforms;
 		/** Whole rows of the voxel texture, or null in views without sky occlusion. */
 		@Nullable ByteBuffer voxels;
@@ -404,16 +466,22 @@ public final class GpuTileBaker {
 			this.casterCount = mesh.casters.count;
 			int originX = mesh.originX;
 			int originZ = mesh.originZ;
-			// Sky slots: the opaque faces first, then the water; plants and glass don't use them.
+			// Sky slots are for the opaque faces and the water; plants and glass don't use them.
 			boolean sky = mesh.voxels != null;
+			SkyCorners skyCorners = sky ? SkyCorners.start() : null;
+			int skyCornerCount = 0;
 			try {
 				// Each buffer is the job's as soon as it's made, so a failure further on frees it.
 				ByteBuffer faces = MemoryUtil.memAlloc(Math.max(1, this.faceCount() * FACE_BYTES)).order(ByteOrder.LITTLE_ENDIAN);
 				this.faces = faces;
-				putFaces(faces, mesh.opaque, originX, originZ, sky ? 0 : -1);
-				putFaces(faces, mesh.tinted, originX, originZ, -1);
-				putFaces(faces, mesh.water, originX, originZ, sky ? this.opaqueCount : -1);
+				boolean unknown = putFaces(faces, mesh.opaque, originX, originZ, skyCorners);
+				putFaces(faces, mesh.tinted, originX, originZ, null);
+				putFaces(faces, mesh.water, originX, originZ, skyCorners);
 				faces.flip();
+				if (skyCorners != null) {
+					this.skyCorners = skyCorners.pack();
+					skyCornerCount = skyCorners.count;
+				}
 				ByteBuffer casters = MemoryUtil.memAlloc(Math.max(1, this.casterCount * CASTER_BYTES)).order(ByteOrder.LITTLE_ENDIAN);
 				this.casters = casters;
 				GpuMesher.Quads d = mesh.casters;
@@ -424,7 +492,7 @@ public final class GpuTileBaker {
 				}
 				casters.flip();
 				this.look = MapStyle.get();
-				this.uniforms = uniforms(mesh, originX, originZ, this.look);
+				this.uniforms = uniforms(mesh, originX, originZ, this.look, unknown);
 				if (sky) {
 					// Whole rows, as the texture upload takes them.
 					this.voxelRows = (mesh.voxelCount + VOXEL_WIDTH - 1) / VOXEL_WIDTH;
@@ -440,6 +508,7 @@ public final class GpuTileBaker {
 				mesh.freeFaces();
 				throw t;
 			}
+			this.skyCornerCount = skyCornerCount;
 			// Packed: the mesh's face lists aren't needed any more.
 			mesh.freeFaces();
 			this.packNanos = System.nanoTime() - start;
@@ -449,26 +518,53 @@ public final class GpuTileBaker {
 			return this.opaqueCount + this.tintedCount + this.waterCount;
 		}
 
-		/** {@code firstSky} is the first face's sky slot, the rest following on; -1 for none. */
-		private static void putFaces(ByteBuffer out, GpuMesher.Quads quads, int originX, int originZ, int firstSky) {
+		/**
+		 * Packs the faces, with the sky slots of each one's corners from {@code sky}, or none if it's
+		 * null. Returns whether any is of a chunk the map has no data for.
+		 */
+		private static boolean putFaces(ByteBuffer out, GpuMesher.Quads quads, int originX, int originZ, @Nullable SkyCorners sky) {
 			GpuMesher.Quads d = quads;
+			boolean unknown = false;
 			for (int q = 0; q < quads.count; q++) {
 				int i = q * GpuMesher.STRIDE;
-				out.putShort((short) (d.get(i) - originX)).putShort((short) d.get(i + 1)).putShort((short) (d.get(i + 2) - originZ)).putShort((short) (d.get(i + 3) | d.get(i + 7) << 4));
+				int x = d.get(i) - originX;
+				int y = d.get(i + 1);
+				int z = d.get(i + 2) - originZ;
+				int face = d.get(i + 3);
+				int flags = d.get(i + 7);
+				unknown |= (flags & GpuMesher.UNKNOWN) != 0;
+				out.putShort((short) x).putShort((short) y).putShort((short) z).putShort((short) (face | flags << 4));
 				int color = d.get(i + 4);
 				out.put((byte) (color >> 16)).put((byte) (color >> 8)).put((byte) color).put((byte) (color >>> 24));
 				int ao = d.get(i + 5);
 				out.put((byte) (ao >>> 24)).put((byte) (ao >> 16)).put((byte) (ao >> 8)).put((byte) ao);
 				int light = d.get(i + 6);
 				out.put((byte) (light >>> 24)).put((byte) (light >> 16)).put((byte) (light >> 8)).put((byte) light);
-				out.putInt(firstSky < 0 ? -1 : firstSky + q);
+				// Sky occlusion is read at the cube's corners, as the tracer does for a smaller block too,
+				// on its top and south faces, in the order faces blend them: nw, ne, sw, se.
+				if (sky == null || face > 1 || (flags & GpuMesher.UNKNOWN) != 0) {
+					out.putInt(-1).putInt(-1).putInt(-1).putInt(-1);
+				} else if (face == 0) {
+					out.putInt(sky.slot(x, y + 1, z)).putInt(sky.slot(x + 1, y + 1, z)).putInt(sky.slot(x, y + 1, z + 1)).putInt(sky.slot(x + 1, y + 1, z + 1));
+				} else {
+					int west = sky.slot(x, y + 1, z + 1);
+					int east = sky.slot(x + 1, y + 1, z + 1);
+					out.putInt(west).putInt(east);
+					if ((flags & GpuMesher.WATER_FACE) != 0) {
+						// The tracer reads water's light over the top of the cell it entered.
+						out.putInt(west).putInt(east);
+					} else {
+						out.putInt(sky.slot(x, y, z + 1)).putInt(sky.slot(x + 1, y, z + 1));
+					}
+				}
 				out.putInt(d.get(i + 8)).putInt(d.get(i + 9));
 				out.putInt(d.get(i + 10)).putInt(d.get(i + 11)).putInt(d.get(i + 12)).putInt(d.get(i + 13));
 			}
+			return unknown;
 		}
 
 		/** The bake's uniform block: see {@code include/bake.glsl}. Every member is a 16-byte slot in std140. */
-		private static ByteBuffer uniforms(GpuMesher.Mesh mesh, int originX, int originZ, MapStyle style) {
+		private static ByteBuffer uniforms(GpuMesher.Mesh mesh, int originX, int originZ, MapStyle style, boolean unknown) {
 			double sin = mesh.sin;
 			double cos = mesh.cos;
 			double minV = mesh.key.minV();
@@ -548,6 +644,8 @@ public final class GpuTileBaker {
 			}
 			vec4(out, mesh.roof - TileBaker.HAZE_START, TileBaker.HAZE_DEPTH, TileBaker.HAZE_MAX, TileBaker.LID_GLOW);
 			vec4(out, TileBaker.HAZE_LIGHT, TileBaker.HAZE_MAX_LUMINANCE, 0, 0);
+			// What the shaders may skip: a pass with nothing to draw isn't run, and its target keeps the last bake's.
+			vec4(out, mesh.tinted.count > 0 ? 1 : 0, mesh.water.count > 0 ? 1 : 0, mesh.casters.count > 0 ? 1 : 0, unknown ? 1 : 0);
 			out.flip();
 			return out;
 		}
@@ -610,6 +708,10 @@ public final class GpuTileBaker {
 			if (this.casters != null) {
 				MemoryUtil.memFree(this.casters);
 				this.casters = null;
+			}
+			if (this.skyCorners != null) {
+				MemoryUtil.memFree(this.skyCorners);
+				this.skyCorners = null;
 			}
 			if (this.uniforms != null) {
 				MemoryUtil.memFree(this.uniforms);

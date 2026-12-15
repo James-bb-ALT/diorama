@@ -21,6 +21,10 @@
 #moj_import <diorama:bake.glsl>
 *///?}
 
+#ifdef SKY_PASS
+// One point per slot of the sky texture: the block corner whose sky occlusion goes in it.
+LOC(0) in ivec4 SkyCorner;
+#else
 // One instance per block face: the cell, the face (low four bits of w) and its flags.
 LOC(0) in vec4 Corner;
 LOC(1) in ivec4 Cell;
@@ -28,8 +32,9 @@ LOC(1) in ivec4 Cell;
 LOC(2) in vec4 Color;
 LOC(3) in vec4 Occlusion;
 LOC(4) in vec4 FaceLight;
-// Where the face's four corners are in the sky texture, a slot each, or -1 for none.
-LOC(5) in int SkyIndex;
+// The sky texture's slots for the cube face's corners, nw, ne, sw, se as faces blend them, or -1
+// for none. Faces share the slot of a corner they meet at.
+LOC(5) in ivec4 SkyCorners;
 // The piece of the cell the face covers, in 128ths: x0, y0, z0 a byte each in x, x1, y1, z1 in y.
 // The whole cell for a cube; part of a box of a smaller block, as ShapeFaces packs it.
 LOC(6) in ivec2 Box;
@@ -38,9 +43,8 @@ LOC(7) in ivec4 Haze;
 #else
 LOC(2) in ivec2 Box;
 #endif
+#endif
 
-const int FLAG_UNKNOWN = 1;
-const int FLAG_WATER = 256;
 const int SKY_WIDTH = 2048;
 const int SKY_HEIGHT = 1024;
 
@@ -101,37 +105,27 @@ vec3 corner_position(int face, vec3 base, vec2 c, vec3 lo, vec3 hi) {
 }
 
 void main() {
+#ifdef SKY_PASS
+    // The corner's sky occlusion, worked out once, into its slot: the faces around the corner
+    // then blend between their corners like the tracer.
+    int slot = VERTEX_INDEX;
+    gl_Position = vec4((float(slot % SKY_WIDTH) + 0.5) / float(SKY_WIDTH) * 2.0 - 1.0, (float(slot / SKY_WIDTH) + 0.5) / float(SKY_HEIGHT) * 2.0 - 1.0, 0.0, 1.0);
+    gl_PointSize = 1.0;
+    cornerSky = sky_at(vec3(SkyCorner.xyz));
+#else
     vec2 c = Corner.xy;
     int face = Cell.w & 15;
     int flags = Cell.w >> 4;
     vec3 base = vec3(Cell.xyz);
     vec3 lo;
     vec3 hi;
-#ifdef SKY_PASS
-    // Sky occlusion is read at the cube's corners, as the tracer does for a smaller block too.
-    lo = vec3(0.0);
-    hi = vec3(1.0);
-#else
     box_bounds(Box, lo, hi);
-#endif
     vec3 p = corner_position(face, base, c, lo, hi);
 #ifdef SHADOW
     float su = dot(p, SunU.xyz) + SunU.w;
     float sv = dot(p, SunV.xyz) + SunV.w;
     float d = (dot(p, SunDir.xyz) - SunScale.z) / (SunScale.w - SunScale.z);
     gl_Position = vec4(su * SunScale.x - 1.0, sv * SunScale.y - 1.0, bake_ndc_depth(d), 1.0);
-#elif defined(SKY_PASS)
-    // One point per face corner, into its slot of the sky texture: the corner's sky occlusion,
-    // worked out once, which the face then blends between its corners like the tracer.
-    int slot = SkyIndex * 4 + VERTEX_INDEX;
-    gl_Position = vec4((float(slot % SKY_WIDTH) + 0.5) / float(SKY_WIDTH) * 2.0 - 1.0, (float(slot / SKY_WIDTH) + 0.5) / float(SKY_HEIGHT) * 2.0 - 1.0, 0.0, 1.0);
-    gl_PointSize = 1.0;
-    cornerSky = 1.0;
-    if (face <= 1 && (flags & FLAG_UNKNOWN) == 0) {
-        // The tracer reads water's light over the top of the cell it entered.
-        vec3 corner = (flags & FLAG_WATER) != 0 && face == 1 ? base + vec3(c.x, 1.0, 1.0) : p;
-        cornerSky = sky_at(corner);
-    }
 #else
     float v = p.z * Camera.x - p.y * Camera.y + Camera.z;
     float t = -(p.y * Camera.x + p.z * Camera.y) + Camera.w;
@@ -150,10 +144,9 @@ void main() {
     faceCell = Cell.xyz;
     faceHaze = Haze;
     faceSky = vec4(1.0);
-    if (SkyIndex >= 0) {
-        int slot = SkyIndex * 4;
-        // Slots follow the quad's vertex order (nw, ne, se, sw); faces blend nw, ne, sw, se.
-        faceSky = vec4(sky_slot(slot), sky_slot(slot + 1), sky_slot(slot + 3), sky_slot(slot + 2));
+    if (SkyCorners.x >= 0) {
+        faceSky = vec4(sky_slot(SkyCorners.x), sky_slot(SkyCorners.y), sky_slot(SkyCorners.z), sky_slot(SkyCorners.w));
     }
+#endif
 #endif
 }

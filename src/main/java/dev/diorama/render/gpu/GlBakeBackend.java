@@ -4,6 +4,7 @@ import static dev.diorama.render.gpu.GpuTileBaker.FACE_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.CASTER_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.SCENE;
 import static dev.diorama.render.gpu.GpuTileBaker.SHADOW_SIZE;
+import static dev.diorama.render.gpu.GpuTileBaker.SKY_CORNER_BYTES;
 import static dev.diorama.render.gpu.GpuTileBaker.SKY_HEIGHT;
 import static dev.diorama.render.gpu.GpuTileBaker.SKY_WIDTH;
 import static dev.diorama.render.gpu.GpuTileBaker.VOXEL_HEIGHT;
@@ -38,7 +39,7 @@ import org.lwjgl.system.MemoryStack;
  * after. Pixels come back through pixel buffers with a fence, picked up by {@link #poll}.
  */
 final class GlBakeBackend implements BakeBackend {
-	private static final String[] ATTRIBUTES = {"Corner", "Cell", "Color", "Occlusion", "FaceLight", "SkyIndex", "Box", "Haze"};
+	private static final String[] ATTRIBUTES = {"Corner", "Cell", "Color", "Occlusion", "FaceLight", "SkyCorners", "Box", "Haze"};
 	/** Well clear of the binding points vanilla uses. */
 	private static final int UBO_BINDING = 30;
 	/** Texture units 0..5; vanilla's copy covers units 0..11. */
@@ -74,11 +75,13 @@ final class GlBakeBackend implements BakeBackend {
 	private int outputFbo;
 	private int faceVao;
 	private int casterVao;
+	private int skyVao;
 	private int emptyVao;
 	private int cornerVbo;
 	private int indexBuffer;
 	private int faceVbo;
 	private int casterVbo;
+	private int skyVbo;
 	private int ubo;
 	private boolean timestamps;
 	private @Nullable String device;
@@ -132,23 +135,23 @@ final class GlBakeBackend implements BakeBackend {
 				this.bindTextures(this.voxels);
 				Saved.plainPixelStore();
 				glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, VOXEL_WIDTH, job.voxelRows, GL_RED_INTEGER, GL_UNSIGNED_INT, job.voxels);
-				this.target(this.skyFbo, SKY_WIDTH, SKY_HEIGHT);
-				GlState.depthTest(false);
-				GlState.useProgram(this.skyProgram);
-				GlState.bindVertexArray(this.faceVao);
-				if (job.opaqueCount > 0) {
-					this.pointFaces(0);
-					glDrawArraysInstanced(GL_POINTS, 0, 4, job.opaqueCount);
-				}
-				if (job.waterCount > 0) {
-					this.pointFaces(job.opaqueCount + job.tintedCount);
-					glDrawArraysInstanced(GL_POINTS, 0, 4, job.waterCount);
+				if (job.skyCornerCount > 0) {
+					glBindBuffer(GL_ARRAY_BUFFER, this.skyVbo);
+					glBufferData(GL_ARRAY_BUFFER, job.skyCorners, GL_STREAM_DRAW);
+					GlState.forgetBuffers();
+					this.target(this.skyFbo, SKY_WIDTH, SKY_HEIGHT);
+					GlState.depthTest(false);
+					GlState.useProgram(this.skyProgram);
+					GlState.bindVertexArray(this.skyVao);
+					glDrawArrays(GL_POINTS, 0, job.skyCornerCount);
 				}
 			}
 
-			this.target(this.shadowFbo, SHADOW_SIZE, SHADOW_SIZE);
-			this.clearDepth();
+			// A pass with nothing to draw isn't run, nor its target cleared: the shaders know not to
+			// read it (Has, in bake.glsl).
 			if (job.casterCount > 0) {
+				this.target(this.shadowFbo, SHADOW_SIZE, SHADOW_SIZE);
+				this.clearDepth();
 				this.depth(true);
 				GlState.useProgram(this.shadowProgram);
 				GlState.bindVertexArray(this.casterVao);
@@ -170,9 +173,9 @@ final class GlBakeBackend implements BakeBackend {
 
 			// Plants and glass, near to far: each adds its colour times what the ones in front let
 			// through (the target's alpha), and lets through less behind it.
-			this.target(this.tintFbo, SCENE, SCENE);
-			this.clearColor(0, 0, 0, 0, 1);
 			if (job.tintedCount > 0) {
+				this.target(this.tintFbo, SCENE, SCENE);
+				this.clearColor(0, 0, 0, 0, 1);
 				this.depth(false);
 				GlState.blend(true);
 				GlState.blendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
@@ -182,10 +185,10 @@ final class GlBakeBackend implements BakeBackend {
 				GlState.blend(false);
 			}
 
-			this.target(this.waterFbo, SCENE, SCENE);
-			this.clearColor(0, 0, 0, 0, 0);
-			this.clearDepth();
 			if (job.waterCount > 0) {
+				this.target(this.waterFbo, SCENE, SCENE);
+				this.clearColor(0, 0, 0, 0, 0);
+				this.clearDepth();
 				this.depth(true);
 				GlState.useProgram(this.waterProgram);
 				this.pointFaces(job.opaqueCount + job.tintedCount);
@@ -335,9 +338,9 @@ final class GlBakeBackend implements BakeBackend {
 		glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 8);
 		glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 12);
 		glVertexAttribPointer(4, 4, GL_UNSIGNED_BYTE, true, FACE_BYTES, offset + 16);
-		glVertexAttribIPointer(5, 1, GL_INT, FACE_BYTES, offset + 20);
-		glVertexAttribIPointer(6, 2, GL_INT, FACE_BYTES, offset + 24);
-		glVertexAttribIPointer(7, 4, GL_INT, FACE_BYTES, offset + 32);
+		glVertexAttribIPointer(5, 4, GL_INT, FACE_BYTES, offset + 20);
+		glVertexAttribIPointer(6, 2, GL_INT, FACE_BYTES, offset + 36);
+		glVertexAttribIPointer(7, 4, GL_INT, FACE_BYTES, offset + 44);
 	}
 
 	private void target(int fbo, int width, int height) {
@@ -452,6 +455,7 @@ final class GlBakeBackend implements BakeBackend {
 		this.ubo = glGenBuffers();
 		this.faceVbo = glGenBuffers();
 		this.casterVbo = glGenBuffers();
+		this.skyVbo = glGenBuffers();
 		this.cornerVbo = glGenBuffers();
 		glBindBuffer(GL_ARRAY_BUFFER, this.cornerVbo);
 		try (MemoryStack stack = MemoryStack.stackPush()) {
@@ -481,6 +485,12 @@ final class GlBakeBackend implements BakeBackend {
 		glEnableVertexAttribArray(6);
 		divisor(6, 1);
 		glVertexAttribIPointer(6, 2, GL_INT, CASTER_BYTES, 8);
+		// The sky pass: a point per sky corner, where the others have the quad's corner.
+		this.skyVao = glGenVertexArrays();
+		GlState.bindVertexArray(this.skyVao);
+		glBindBuffer(GL_ARRAY_BUFFER, this.skyVbo);
+		glEnableVertexAttribArray(0);
+		glVertexAttribIPointer(0, 4, GL_SHORT, SKY_CORNER_BYTES, 0);
 		this.emptyVao = glGenVertexArrays();
 		GlState.forgetBuffers();
 		int error = glGetError();
@@ -595,6 +605,8 @@ final class GlBakeBackend implements BakeBackend {
 		for (int a = 0; a < ATTRIBUTES.length; a++) {
 			glBindAttribLocation(program, a, ATTRIBUTES[a]);
 		}
+		// The sky pass's one attribute, in place of the quad's corner.
+		glBindAttribLocation(program, 0, "SkyCorner");
 		for (Map.Entry<String, Integer> output : outputs.entrySet()) {
 			glBindFragDataLocation(program, output.getValue(), output.getKey());
 		}
