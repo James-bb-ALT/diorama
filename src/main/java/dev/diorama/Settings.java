@@ -236,6 +236,17 @@ public final class Settings {
 	 * players use /tp often have their own teleport command.
 	 */
 	public String teleportCommand = DEFAULT_TELEPORT_COMMAND;
+	/**
+	 * How Share in chat writes a waypoint: Xaero's line, which Xaero's Minimap, JourneyMap, VoxelMap
+	 * and Diorama add with a click, or JourneyMap's, which anyone can read and all of them but
+	 * Xaero's Minimap add.
+	 */
+	public ShareFormat shareFormat = ShareFormat.XAERO;
+	/**
+	 * Put before a waypoint shared in chat, such as {@code !} for a server's global chat. One that
+	 * starts with a slash is a command the waypoint is sent with, such as {@code /g}. Empty by default.
+	 */
+	public String sharePrefix = "";
 
 	public boolean outlines = true;
 	public boolean roundedFog = true;
@@ -285,6 +296,12 @@ public final class Settings {
 	public int webMapPort = DEFAULT_WEB_MAP_PORT;
 
 	public static final int DEFAULT_WEB_MAP_PORT = 8100;
+
+	/** How Share in chat writes a waypoint. */
+	public enum ShareFormat {
+		XAERO,
+		JOURNEYMAP
+	}
 
 	/** Who can open the web map: nobody, browsers on this computer, or any device on its network. */
 	public enum WebMap {
@@ -625,6 +642,10 @@ public final class Settings {
 		}
 		RadarCategories.loaded(settings);
 		settings.teleportCommand = cleanCommand(settings.teleportCommand);
+		if (settings.shareFormat == null) {
+			settings.shareFormat = ShareFormat.XAERO;
+		}
+		settings.sharePrefix = cleanPrefix(settings.sharePrefix);
 		// Hand-edited IDs: trimmed, lower case, and Minecraft's own if they name no mod.
 		java.util.Set<String> off = new java.util.TreeSet<>();
 		if (settings.mapOffDimensions != null) {
@@ -689,6 +710,33 @@ public final class Settings {
 			trimmed = trimmed.substring(1).trim();
 		}
 		return trimmed.isEmpty() ? DEFAULT_TELEPORT_COMMAND : trimmed;
+	}
+
+	/** The longest chat prefix: a few characters or a short command leave the waypoint room. */
+	public static final int MAX_SHARE_PREFIX = 32;
+
+	/**
+	 * A typed chat prefix as it's sent: no leading spaces, nothing chat refuses, at most
+	 * {@link #MAX_SHARE_PREFIX} characters, and a command's followed by a space so the waypoint
+	 * is its argument. A slash alone is no prefix.
+	 */
+	public static String cleanPrefix(@Nullable String prefix) {
+		StringBuilder kept = new StringBuilder();
+		(prefix == null ? "" : prefix).codePoints().filter(c -> c >= ' ' && c != '\u00A7' && c != 127).forEach(kept::appendCodePoint);
+		String cleaned = kept.toString().stripLeading();
+		boolean command = cleaned.startsWith("/");
+		if (command) {
+			cleaned = "/" + cleaned.substring(1).strip().replaceAll("\\s+", " ");
+		}
+		// A command's space after it counts too.
+		int max = command ? MAX_SHARE_PREFIX - 1 : MAX_SHARE_PREFIX;
+		if (cleaned.length() > max) {
+			cleaned = cleaned.substring(0, Character.isHighSurrogate(cleaned.charAt(max - 1)) ? max - 1 : max).strip();
+		}
+		if (command) {
+			return cleaned.length() == 1 ? "" : cleaned + " ";
+		}
+		return cleaned;
 	}
 
 	/** The value in {@code steps} nearest to {@code value}. */

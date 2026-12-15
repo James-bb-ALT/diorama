@@ -21,9 +21,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
 import com.mojang.brigadier.CommandDispatcher;
+import dev.diorama.Settings;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -93,35 +95,78 @@ public final class WaypointShare {
 	}
 
 	/**
-	 * The chat text for a waypoint, or empty if it can't fit in chat's 256 characters. Names are
-	 * escaped the way Xaero's Minimap does, since colons separate the fields, and anything chat
-	 * refuses (formatting codes, control characters) is dropped.
+	 * The chat text for a waypoint in Xaero's format, or empty if it can't fit in chat's 256
+	 * characters. Names are escaped the way Xaero's Minimap does, since colons separate the fields,
+	 * and anything chat refuses (formatting codes, control characters) is dropped.
 	 */
 	public static Optional<String> format(Waypoint waypoint) {
+		return xaeroLine(waypoint, MAX_CHAT);
+	}
+
+	/**
+	 * What Share in chat sends for a waypoint: the chat prefix, then the waypoint in the format the
+	 * player picked, the name cut until it all fits in a chat line. Empty if even that can't fit.
+	 * A prefix that starts with a slash makes it a command.
+	 */
+	public static Optional<String> message(Waypoint waypoint, Settings.ShareFormat format, String prefix) {
+		int room = MAX_CHAT - prefix.length();
+		Optional<String> line = format == Settings.ShareFormat.JOURNEYMAP ? bracketedLine(waypoint, room) : xaeroLine(waypoint, room);
+		return line.map(text -> prefix + text);
+	}
+
+	private static Optional<String> xaeroLine(Waypoint waypoint, int room) {
 		String initials = encode(chatSafe(waypoint.label()));
 		String tail = ":" + initials + ":" + waypoint.x + ":" + waypoint.y + ":" + waypoint.z + ":"
 			+ colorIndex(waypoint.color) + ":false:0:Internal-" + xaeroDimension(waypoint.dimension) + "-waypoints";
-		String name = chatSafe(waypoint.shownName()).trim();
-		if (name.isEmpty()) {
-			name = "Waypoint";
-		}
+		String name = sharedName(waypoint);
 		// Cut the name, not an escape, until the line fits.
 		String encoded = encode(name);
-		while ("xaero-waypoint:".length() + encoded.length() + tail.length() > MAX_CHAT && name.length() > 1) {
+		while ("xaero-waypoint:".length() + encoded.length() + tail.length() > room && name.length() > 1) {
 			name = cut(name, name.length() - 1);
 			encoded = encode(name);
 		}
 		String line = "xaero-waypoint:" + encoded + tail;
-		return line.length() > MAX_CHAT ? Optional.empty() : Optional.of(line);
+		return line.length() > room ? Optional.empty() : Optional.of(line);
 	}
 
 	/**
-	 * Posts a waypoint in chat for others to add. False if it can't fit in a chat line, which
-	 * chat is told about instead.
+	 * The waypoint as JourneyMap writes one, which VoxelMap reads too and anyone can read:
+	 * {@code [name:Base, x:120, y:64, z:-340, dim:minecraft:overworld, color:#ffc53d]}. The name is
+	 * in quotes only when it has a colon, which JourneyMap reads only in quotes (its own quotes become
+	 * single ones there); its commas and brackets are VoxelMap's look-alikes, which VoxelMap and
+	 * Diorama read back. JourneyMap passes the colour over.
+	 */
+	private static Optional<String> bracketedLine(Waypoint waypoint, int room) {
+		String tail = ", x:" + waypoint.x + ", y:" + waypoint.y + ", z:" + waypoint.z + ", dim:" + waypoint.dimension
+			+ ", color:#" + String.format(Locale.ROOT, "%06x", waypoint.color & 0xFFFFFF) + "]";
+		String name = sharedName(waypoint).replace(',', '\uFE50').replace('[', '\u27E6').replace(']', '\u27E7');
+		String written = bracketedName(name);
+		while ("[name:".length() + written.length() + tail.length() > room && name.length() > 1) {
+			name = cut(name, name.length() - 1).trim();
+			written = bracketedName(name);
+		}
+		String line = "[name:" + written + tail;
+		return line.length() > room ? Optional.empty() : Optional.of(line);
+	}
+
+	private static String bracketedName(String name) {
+		return name.indexOf(':') >= 0 ? "\"" + name.replace('"', '\'') + "\"" : name;
+	}
+
+	/** A waypoint's name as chat may carry it, never empty. */
+	private static String sharedName(Waypoint waypoint) {
+		String name = chatSafe(waypoint.shownName()).trim();
+		return name.isEmpty() ? "Waypoint" : name;
+	}
+
+	/**
+	 * Posts a waypoint in chat for others to add, in the format and with the prefix the player
+	 * picked. False if it can't fit in a chat line, which chat is told about instead.
 	 */
 	public static boolean send(Waypoint waypoint) {
 		Minecraft mc = Minecraft.getInstance();
-		Optional<String> text = format(waypoint);
+		Settings settings = Settings.get();
+		Optional<String> text = message(waypoint, settings.shareFormat, settings.sharePrefix);
 		if (text.isEmpty()) {
 			//? if >=26.1 {
 			mc.gui.hud.getChat().addClientSystemMessage(Component.translatable("diorama.share.too_long"));
@@ -131,7 +176,11 @@ public final class WaypointShare {
 			return false;
 		}
 		if (mc.player != null) {
-			mc.player.connection.sendChat(text.get());
+			if (text.get().startsWith("/")) {
+				mc.player.connection.sendCommand(text.get().substring(1));
+			} else {
+				mc.player.connection.sendChat(text.get());
+			}
 		}
 		return true;
 	}
@@ -234,7 +283,7 @@ public final class WaypointShare {
 				return null;
 			}
 			if (close >= 0) {
-				value = text.substring(at + 1, close);
+				value = text.substring(at + 1, close).replace('\uFE50', ',').replace('\u27E6', '[').replace('\u27E7', ']');
 				at = close + 1;
 			} else {
 				int stop = at;
@@ -360,8 +409,11 @@ public final class WaypointShare {
 	}
 
 	/**
-	 * The chat line, with an "[Add]" link on the end if it carries a shared waypoint. Called for
-	 * every line as it arrives and again as chat adds it, so a line that has its link is left alone.
+	 * The chat line, with an "[Add]" link on the end if it carries a shared waypoint. Xaero's code
+	 * in it reads as the waypoint's name, where it is and its dimension, which adds it too when
+	 * clicked; the rest of the line, its sender, channel and their styles, stays as it came. Called
+	 * for every line as it arrives and again as chat adds it, so a line that has its link is left
+	 * alone.
 	 */
 	public static Component withAddLink(Component message) {
 		return withAddLink(message, false);
@@ -392,7 +444,48 @@ public final class WaypointShare {
 		}
 		Minecraft mc = Minecraft.getInstance();
 		int y = shared.y() != null ? shared.y() : mc.player != null ? mc.player.getBlockY() : 64;
-		return message.copy().append(" ").append(addLink(shared, y));
+		Component link = addLink(shared, y);
+		if (found.xaero()) {
+			// The name, where and dimension, which is what the code says: Xaero's Minimap shows the same.
+			String where = shared.x() + ", " + (shared.y() != null ? shared.y() + ", " : "") + shared.z();
+			Component shown = Component.translatable("diorama.share.shown", shared.name(), where, Waypoints.dimensionName(shared.dimension()))
+				.withStyle(style -> style.withClickEvent(link.getStyle().getClickEvent()).withHoverEvent(link.getStyle().getHoverEvent()));
+			return replaced(message, found.start(), found.end(), shown).append(" ").append(link);
+		}
+		return message.copy().append(" ").append(link);
+	}
+
+	/**
+	 * The line with the text from {@code start} to {@code end} (as {@link Component#getString}
+	 * counts) swapped for {@code with}, which takes on the style where it starts. Each part keeps its
+	 * own style, clicks and hovers included, though the line comes back as plain parts.
+	 */
+	private static MutableComponent replaced(Component message, int start, int end, Component with) {
+		MutableComponent out = Component.empty();
+		int[] at = {0};
+		message.visitUnbounded((style, text) -> {
+			int from = at[0];
+			int to = from + text.length();
+			at[0] = to;
+			if (text.isEmpty()) {
+				return Optional.empty();
+			}
+			if (to <= start || from >= end) {
+				out.append(Component.literal(text).setStyle(style));
+				return Optional.empty();
+			}
+			if (from < start) {
+				out.append(Component.literal(text.substring(0, start - from)).setStyle(style));
+			}
+			if (from <= start) {
+				out.append(Component.empty().setStyle(style).append(with));
+			}
+			if (to > end) {
+				out.append(Component.literal(text.substring(end - from)).setStyle(style));
+			}
+			return Optional.empty();
+		}, Style.EMPTY);
+		return out;
 	}
 
 	/**

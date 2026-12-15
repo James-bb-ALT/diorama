@@ -245,6 +245,10 @@ public final class SettingsScreen extends Screen {
 		waypoints.lastThreeSideBySide();
 		// The whole row, so a long command shows in full.
 		waypoints.open("teleport_command", Component.literal("/" + s.teleportCommand), () -> this.minecraft.gui.setScreen(new TeleportCommandScreen(this)));
+		// How Share in chat writes a waypoint, and what goes before it, side by side.
+		waypoints.choice("share_format", Settings.ShareFormat.values(), () -> s.shareFormat, v -> s.shareFormat = v);
+		waypoints.open("share_prefix", SharePrefixScreen.shown(s.sharePrefix), () -> this.minecraft.gui.setScreen(new SharePrefixScreen(this)));
+		waypoints.lastTwoSideBySide();
 
 		SettingsTab look = new SettingsTab("diorama.settings.look");
 		look.toggle("outlines", () -> s.outlines, v -> s.outlines = v);

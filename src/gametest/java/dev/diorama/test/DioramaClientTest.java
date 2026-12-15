@@ -435,6 +435,9 @@ public class DioramaClientTest implements FabricClientGameTest {
 			if (tests.contains("teleport-off")) {
 				TeleportOffTest.run(context, world);
 			}
+			if (tests.contains("chat-shares")) {
+				ChatSharesTest.run(context, world);
+			}
 			if (tests.contains("radar-categories-cobblemon")) {
 				RadarCategoriesTest.cobblemon(context, world);
 			}
@@ -4689,7 +4692,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 		context.waitTicks(2);
 		context.takeScreenshot("waypoints-07-shared-in-chat");
 		// Xaero's gold is the palette's nearest, #FFC53D; Charted's colour is kept as it is, off the palette.
-		addFromChat(context, "xaero-waypoint:Old Mine:", java.util.List.of("Old Mine", "oM", "120", "40", "-80"), "#FFC53D", "minecraft:overworld", "waypoints-08-add-shared");
+		addFromChat(context, "Old Mine (120, 40, -80, Overworld)", java.util.List.of("Old Mine", "oM", "120", "40", "-80"), "#FFC53D", "minecraft:overworld", "waypoints-08-add-shared");
 		addFromChat(context, "[name:\"Nether Fort\"", java.util.List.of("Nether Fort", "-56", "70", "212"), null, "minecraft:the_nether", "waypoints-08a-add-journeymap");
 		addFromChat(context, "[name:Witch Hut,", java.util.List.of("Witch Hut", "812", "64", "-1290"), null, "minecraft:overworld", "waypoints-08b-add-voxelmap");
 		addFromChat(context, "End City: 1200", java.util.List.of("End City", "1200", "80", "-640"), "#D24C4C", "minecraft:the_end", "waypoints-08c-add-charted");
@@ -6398,7 +6401,7 @@ public class DioramaClientTest implements FabricClientGameTest {
 	 * initials between, when there are five), the colour when one is given, and the dimension. A
 	 * malformed share's line has no link, and a line never gets two.
 	 */
-	private static void addFromChat(ClientGameTestContext context, String line, java.util.List<String> expected, @Nullable String colour, String dimension, String picture) {
+	static void addFromChat(ClientGameTestContext context, String line, java.util.List<String> expected, @Nullable String colour, String dimension, String picture) {
 		//? if >=1.21.9 {
 		context.setScreen(() -> new net.minecraft.client.gui.screens.ChatScreen("", false));
 		//?} else {
@@ -6454,6 +6457,16 @@ public class DioramaClientTest implements FabricClientGameTest {
 		});
 		context.takeScreenshot(picture);
 		context.setScreen(() -> null);
+	}
+
+	/** Opens the chat screen, the way T does. */
+	static void openChat(ClientGameTestContext context) {
+		//? if >=1.21.9 {
+		context.setScreen(() -> new net.minecraft.client.gui.screens.ChatScreen("", false));
+		//?} else {
+		/*context.setScreen(() -> new net.minecraft.client.gui.screens.ChatScreen(""));
+		*///?}
+		context.waitTicks(2);
 	}
 
 	/** The command a line's click-to-run link carries, or null. */
@@ -7587,10 +7600,10 @@ public class DioramaClientTest implements FabricClientGameTest {
 		}
 		if (env == null || env.isBlank()) {
 			//? if >=1.21.4 && fabric {
-			return Set.of("tour", "radar", "radar-sneaking", "radar-categories", "go-to-coordinates", "face-waypoint", "teleport-off", "xaero-icons", "model-faces", "cem-faces", "waypoints", "waypoint-sort", "waypoint-search", "folder-list", "folder-editor", "folder-many", "waypoint-select", "icons", "portal-pins", "portal-roof", "portal-unlit", "portals-world", "waypoint-visibility", "xaero-import", "unnumbered-states", "failing-model", "failing-shape", "vanilla-table", "fog-of-war", "fog-mask", "fog-hud-layers", "settings", "overlays", "screens", "enlarge", "minimap-position", "boss-bars", "minimap-frames", "game-time", "day-night", "day-night-toggle", "light-flicker", "map-mouse-keys", "image-export", "tile-filter", "saved-chunks", "upgraded-chunk", "biome-edge", "facing", "packed-chunks", "redraw", "spectate", "dimensions", "saved-map", "recreated-world", "tall-world", "sub-maps", "backups", "map-dimensions", "multiplayer", "server-addresses", "share-settings", "shared-map", "unsent-chunks", "game-time-server", "spectate-server", "server-id", "tracked-players", "realms");
+			return Set.of("tour", "radar", "radar-sneaking", "radar-categories", "go-to-coordinates", "face-waypoint", "teleport-off", "chat-shares", "xaero-icons", "model-faces", "cem-faces", "waypoints", "waypoint-sort", "waypoint-search", "folder-list", "folder-editor", "folder-many", "waypoint-select", "icons", "portal-pins", "portal-roof", "portal-unlit", "portals-world", "waypoint-visibility", "xaero-import", "unnumbered-states", "failing-model", "failing-shape", "vanilla-table", "fog-of-war", "fog-mask", "fog-hud-layers", "settings", "overlays", "screens", "enlarge", "minimap-position", "boss-bars", "minimap-frames", "game-time", "day-night", "day-night-toggle", "light-flicker", "map-mouse-keys", "image-export", "tile-filter", "saved-chunks", "upgraded-chunk", "biome-edge", "facing", "packed-chunks", "redraw", "spectate", "dimensions", "saved-map", "recreated-world", "tall-world", "sub-maps", "backups", "map-dimensions", "multiplayer", "server-addresses", "share-settings", "shared-map", "unsent-chunks", "game-time-server", "spectate-server", "server-id", "tracked-players", "realms");
 			//?} else {
 			/*// On NeoForge and before 1.21.4 the tests run on src/gameshim, which can't start a dedicated server.
-			return Set.of("tour", "radar", "radar-sneaking", "radar-categories", "go-to-coordinates", "face-waypoint", "teleport-off", "xaero-icons", "model-faces", "cem-faces", "waypoints", "waypoint-sort", "waypoint-search", "folder-list", "folder-editor", "folder-many", "waypoint-select", "icons", "portal-pins", "portal-roof", "portal-unlit", "portals-world", "waypoint-visibility", "xaero-import", "unnumbered-states", "failing-model", "failing-shape", "vanilla-table", "fog-of-war", "fog-mask", "fog-hud-layers", "settings", "overlays", "screens", "enlarge", "minimap-position", "boss-bars", "minimap-frames", "game-time", "day-night", "day-night-toggle", "light-flicker", "map-mouse-keys", "image-export", "tile-filter", "saved-chunks", "biome-edge", "facing", "packed-chunks", "redraw", "spectate", "dimensions", "saved-map", "recreated-world", "tall-world", "sub-maps", "backups", "map-dimensions");
+			return Set.of("tour", "radar", "radar-sneaking", "radar-categories", "go-to-coordinates", "face-waypoint", "teleport-off", "chat-shares", "xaero-icons", "model-faces", "cem-faces", "waypoints", "waypoint-sort", "waypoint-search", "folder-list", "folder-editor", "folder-many", "waypoint-select", "icons", "portal-pins", "portal-roof", "portal-unlit", "portals-world", "waypoint-visibility", "xaero-import", "unnumbered-states", "failing-model", "failing-shape", "vanilla-table", "fog-of-war", "fog-mask", "fog-hud-layers", "settings", "overlays", "screens", "enlarge", "minimap-position", "boss-bars", "minimap-frames", "game-time", "day-night", "day-night-toggle", "light-flicker", "map-mouse-keys", "image-export", "tile-filter", "saved-chunks", "biome-edge", "facing", "packed-chunks", "redraw", "spectate", "dimensions", "saved-map", "recreated-world", "tall-world", "sub-maps", "backups", "map-dimensions");
 			*///?}
 		}
 		return Set.of(env.split(","));

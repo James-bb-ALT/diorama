@@ -69,7 +69,7 @@ final class E33ChatTest {
 				Waypoint shared = new Waypoint("Alice's base", 240, 68, -96, "minecraft:overworld", Waypoint.PALETTE[3]);
 				shared.initials = "AB";
 				alice.say(WaypointShare.format(shared).orElseThrow());
-				context.waitFor(mc -> DioramaClientTest.chatMessages(mc).stream().anyMatch(line -> line.content().getString().contains("xaero-waypoint:Alice's base:")), 1200);
+				context.waitFor(mc -> DioramaClientTest.chatMessages(mc).stream().anyMatch(line -> line.content().getString().contains("Alice's base (")), 1200);
 				context.waitTicks(10);
 				check(context, "Alice's base", "240", "68", "-96", "e33chat-server-01-another-player-shares", wrong);
 			}
@@ -111,7 +111,7 @@ final class E33ChatTest {
 			String vanilla = context.computeOnClient(mc -> {
 				StringBuilder lines = new StringBuilder();
 				for (net.minecraft.client.multiplayer.chat.GuiMessage message : DioramaClientTest.chatMessages(mc)) {
-					if (message.content().getString().contains(":" + name + ":")) {
+					if (message.content().getString().contains(name)) {
 						lines.append(message.content().getString()).append(" (link: ").append(DioramaClientTest.linkIn(message.content())).append(") ");
 					}
 				}
