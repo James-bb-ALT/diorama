@@ -67,7 +67,7 @@ final class ChatSharesTest {
 
 		// As /say passes it on, in a modded dimension.
 		world.getServer().runCommand("say xaero-waypoint:Tower:T:7:80:9:2:false:0:Internal-dim%twilightforest$twilight_forest-waypoints");
-		expect(waitForLine(context, "Tower (").content().getString(), "[" + player + "] Tower (7, 80, 9, Twilight forest) [Add]");
+		expect(waitForLine(context, "Tower (").content().getString(), "[Server] Tower (7, 80, 9, Twilight forest) [Add]");
 
 		DioramaClientTest.openChat(context);
 		context.takeScreenshot("chat-shares-01-incoming");
