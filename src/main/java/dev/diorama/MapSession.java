@@ -120,14 +120,15 @@ public final class MapSession {
 			this.savedChunks.stop();
 		}
 		this.lights.close();
-		if (this.seenBiomes != null) {
-			this.seenBiomes.close();
-		}
 		this.crafts.close(this.ticks);
 		if (traceNanos > 0) {
 			this.flushPending();
 		} else {
 			this.pending.clear();
+		}
+		// After the queued chunks, whose biomes go in with them.
+		if (this.seenBiomes != null) {
+			this.seenBiomes.close();
 		}
 		this.map.close(traceNanos);
 		long ms = (System.nanoTime() - start) / 1_000_000;
@@ -169,6 +170,9 @@ public final class MapSession {
 				boolean known = this.map.worldChunk(cx, cz) != null;
 				ChunkSnapshot snapshot = ChunkSnapshot.take(chunk, this.level);
 				this.map.put(snapshot, known ? entry.getValue().box : null, playerChunkX, playerChunkZ);
+				if (this.seenBiomes != null) {
+					this.seenBiomes.record(chunk);
+				}
 			}
 		}
 		this.pending.clear();
