@@ -543,6 +543,9 @@ public class DioramaClientTest implements FabricClientGameTest {
 		if (tests.contains("surface-save")) {
 			SurfaceSaveTest.run(context);
 		}
+		if (tests.contains("dimension-save")) {
+			SurfaceSaveTest.dimensionChange(context);
+		}
 		if (tests.contains("tall-world")) {
 			TallWorldTest.run(context);
 		}
