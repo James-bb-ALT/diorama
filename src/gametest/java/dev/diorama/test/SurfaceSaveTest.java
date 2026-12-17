@@ -305,10 +305,13 @@ final class SurfaceSaveTest {
 		boolean fillBefore = context.computeOnClient(mc -> Settings.get().mapSavedChunks);
 		int viewBefore = context.computeOnClient(mc -> mc.options.renderDistance().get());
 		context.runOnClient(mc -> Settings.get().mapSavedChunks = false);
+		// Whether the land gets saved, not whether a boat VM traces it within the player's time limit.
+		MapLevel.switchLikeLeavingForTests = true;
 		Map<Long, double[]> seen = new HashMap<>();
 		Path[] storeFolder = new Path[1];
 		int[] startPos = new int[2];
 		int[] endPos = new int[2];
+		int[] queued = new int[2];
 		try (TestSingleplayerContext world = context.worldBuilder().setUseConsistentSettings(false).adjustSettings(s -> {
 			s.setName("Diorama Dimension Save");
 			s.setSeed("dimension-save-1");
@@ -367,12 +370,17 @@ final class SurfaceSaveTest {
 				storeFolder[0] = m.savedMap().folder();
 				endPos[0] = mc.player.blockPosition().getX();
 				endPos[1] = mc.player.blockPosition().getZ();
-				return "pending=" + mapSize(s, MapSession.class, "pending") + " unsaved=" + mapSize(m, MapLevel.class, "unsaved")
+				queued[0] = mapSize(s, MapSession.class, "pending");
+				queued[1] = mapSize(m, MapLevel.class, "unsaved");
+				return "pending=" + queued[0] + " unsaved=" + queued[1]
 					+ " inFlight=" + m.bakingCount() + " chunks=" + m.chunkCount();
 			});
 			Diorama.LOGGER.info("DimensionSave before going to the Nether: {} (seen {} chunks)", backlog, seen.size());
 			if (endPos[0] - startPos[0] < blocks) {
 				failures.add("Flight timed out after only " + (endPos[0] - startPos[0]) + " of " + blocks + " blocks");
+			}
+			if (queued[0] == 0 || queued[1] == 0) {
+				failures.add("The flight left nothing queued to save (pending=" + queued[0] + ", unsaved=" + queued[1] + "), so the trip tests nothing");
 			}
 			int sessions = context.computeOnClient(mc -> MapSession.started());
 			world.getServer().runCommand("execute in minecraft:the_nether run tp @a 0 100 0");
@@ -437,6 +445,7 @@ final class SurfaceSaveTest {
 			context.takeScreenshot("dimension-save-02-route-end-after-nether");
 			context.setScreen(() -> null);
 		} finally {
+			MapLevel.switchLikeLeavingForTests = false;
 			context.runOnClient(mc -> {
 				Settings.get().mapSavedChunks = fillBefore;
 				mc.options.renderDistance().set(viewBefore);

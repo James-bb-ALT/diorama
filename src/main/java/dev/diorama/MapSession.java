@@ -304,7 +304,7 @@ public final class MapSession {
 		if (current != null && current.level != level) {
 			// Leaving the world, or going to another dimension: on a server, land the map hasn't saved
 			// yet is only drawn again once the player goes back there.
-			current.end(level == null ? MapLevel.CLOSE_BAKE_NANOS : MapLevel.SWITCH_BAKE_NANOS);
+			current.end(level == null ? MapLevel.CLOSE_BAKE_NANOS : MapLevel.switchBakeNanos());
 			current = null;
 		}
 		if (level != null && ServerRules.mapOff(level.dimension().identifier().toString())) {

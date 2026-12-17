@@ -1855,7 +1855,17 @@ public final class MapLevel implements ChunkSource {
 	 * The same on a change of dimension, which the player waits through on the loading screen: a
 	 * walk leaves a few tiles, a fast flight a few dozen.
 	 */
-	public static final long SWITCH_BAKE_NANOS = 4_000_000_000L;
+	private static final long SWITCH_BAKE_NANOS = 4_000_000_000L;
+	/**
+	 * For tests: a change of dimension takes as long as leaving the world does, so a test about what
+	 * reaches the disk doesn't depend on how fast the machine traces.
+	 */
+	public static volatile boolean switchLikeLeavingForTests;
+
+	/** How long a change of dimension traces the tiles not saved yet; see {@link #SWITCH_BAKE_NANOS}. */
+	public static long switchBakeNanos() {
+		return switchLikeLeavingForTests ? CLOSE_BAKE_NANOS : SWITCH_BAKE_NANOS;
+	}
 	/** Extra grace after the time to start tiles (and on a map turned off) for running bakes to land. */
 	private static final long CLOSE_DRAIN_NANOS = 3_000_000_000L;
 
