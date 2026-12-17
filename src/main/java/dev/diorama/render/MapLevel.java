@@ -1811,15 +1811,22 @@ public final class MapLevel implements ChunkSource {
 	}
 
 	public void close() {
-		this.close(false);
+		this.close(0);
 	}
 
-	public void close(boolean saveUnsaved) {
+	/**
+	 * Saves what the map still has to and closes it. Up to {@code traceNanos} go on tracing the
+	 * surface tiles whose chunks changed since they were last saved ({@link #saveLastBakes}): when
+	 * leaving the world ({@link #CLOSE_BAKE_NANOS}) and on a change of dimension
+	 * ({@link #SWITCH_BAKE_NANOS}), as on a server nothing draws that land again until the player
+	 * goes back. 0 leaves them, for a switch to another map or a map the server turned off.
+	 */
+	public void close(long traceNanos) {
 		if (this.closed) {
 			return;
 		}
 		if (this.store != null && !this.savedOnly) {
-			this.saveLastBakes(this.store, saveUnsaved);
+			this.saveLastBakes(this.store, traceNanos);
 		}
 		this.closed = true;
 		if (this.store != null) {
@@ -1843,20 +1850,38 @@ public final class MapLevel implements ChunkSource {
 	}
 
 	/** Longest {@link #saveLastBakes} spends starting unsaved surface tiles when leaving a world. */
-	private static final long CLOSE_BAKE_NANOS = 15_000_000_000L;
-	/** Extra grace after {@link #CLOSE_BAKE_NANOS} (and on routine transitions) for running bakes to land. */
+	public static final long CLOSE_BAKE_NANOS = 15_000_000_000L;
+	/**
+	 * The same on a change of dimension, which the player waits through on the loading screen: a
+	 * walk leaves a few tiles, a fast flight a few dozen. This only stops new tiles starting: a bake
+	 * still running gets {@link #CLOSE_DRAIN_NANOS} more and the writer's flush follows, which on a
+	 * slow machine can still pass the five seconds after which Windows calls the game not
+	 * responding. Tiles are traced furthest first, so what's left is by the portal, which loads again
+	 * when the player comes back through it.
+	 */
+	private static final long SWITCH_BAKE_NANOS = 2_000_000_000L;
+	/**
+	 * For tests: a change of dimension takes as long as leaving the world does, so a test about what
+	 * reaches the disk doesn't depend on how fast the machine traces.
+	 */
+	public static volatile boolean switchLikeLeavingForTests;
+
+	/** How long a change of dimension traces the tiles not saved yet; see {@link #SWITCH_BAKE_NANOS}. */
+	public static long switchBakeNanos() {
+		return switchLikeLeavingForTests ? CLOSE_BAKE_NANOS : SWITCH_BAKE_NANOS;
+	}
+	/** Extra grace after the time to start tiles (and on a map turned off) for running bakes to land. */
 	private static final long CLOSE_DRAIN_NANOS = 3_000_000_000L;
 
 	/**
 	 * Saves the bakes that are kept and finished since the last update and waits for those still
-	 * running. When {@code saveUnsaved} is true (leaving a world or closing the game), also traces
-	 * queued {@link #unsaved} surface tiles (furthest from the player first, since reopening reloads
-	 * the land right around them) and re-traces any stale in-flight surface tiles within a bounded
-	 * shutdown budget.
+	 * running. For {@code traceNanos} also traces queued {@link #unsaved} surface tiles (furthest
+	 * from the player first, since reopening reloads the land right around them) and re-traces any
+	 * stale in-flight surface tiles.
 	 */
-	private void saveLastBakes(TileStore store, boolean saveUnsaved) {
+	private void saveLastBakes(TileStore store, long traceNanos) {
 		BlockLooks looks = BlockLooks.get();
-		boolean canTrace = saveUnsaved && looks != null && this.topY != Integer.MIN_VALUE;
+		boolean canTrace = traceNanos > 0 && looks != null && this.topY != Integer.MIN_VALUE;
 		Set<TileKey> toBake = new LinkedHashSet<>();
 		if (canTrace && !this.unsaved.isEmpty()) {
 			Facing facing = Projection.facing();
@@ -1878,7 +1903,7 @@ public final class MapLevel implements ChunkSource {
 			}
 		}
 		long start = System.nanoTime();
-		long deadline = start + (saveUnsaved ? CLOSE_BAKE_NANOS : 0L);
+		long deadline = start + Math.max(0L, traceNanos);
 		long hardDeadline = deadline + CLOSE_DRAIN_NANOS;
 		boolean fog = this.fogOfWar;
 		boolean interrupted = false;

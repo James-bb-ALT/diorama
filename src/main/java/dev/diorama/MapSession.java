@@ -109,25 +109,42 @@ public final class MapSession {
 	}
 
 	/**
-	 * Stops filling in from the save, then saves and closes the map. {@code saveUnsaved} flushes
-	 * queued chunk snapshots and drains unsaved surface tiles (on Save &amp; Quit / shutdown), while
-	 * routine dimension changes, map switches and disabling the map close without blocking on them.
+	 * Stops filling in from the save, then saves and closes the map. With {@code traceNanos} (Save
+	 * &amp; Quit, shutdown, a change of dimension) it snapshots the queued chunks and traces the
+	 * surface tiles not saved yet for up to that long ({@link MapLevel#close(long)}); map switches
+	 * and disabling the map close without them.
 	 */
-	private void end(boolean saveUnsaved) {
+	private void end(long traceNanos) {
+		long start = System.nanoTime();
 		if (this.savedChunks != null) {
 			this.savedChunks.stop();
 		}
 		this.lights.close();
-		if (this.seenBiomes != null) {
-			this.seenBiomes.close();
-		}
 		this.crafts.close(this.ticks);
-		if (saveUnsaved) {
+		if (traceNanos > 0) {
 			this.flushPending();
 		} else {
 			this.pending.clear();
 		}
-		this.map.close(saveUnsaved);
+		// After the queued chunks, whose biomes go in with them.
+		if (this.seenBiomes != null) {
+			this.seenBiomes.close();
+		}
+		this.map.close(traceNanos);
+		long ms = (System.nanoTime() - start) / 1_000_000;
+		if (ms >= 250) {
+			Diorama.LOGGER.info("Saving the map of {} took {} ms", this.level.dimension().identifier(), ms);
+		}
+	}
+
+	/**
+	 * How long a change of dimension traces the land the map hasn't saved yet. In singleplayer, with
+	 * the map filled in from the save, the save draws it later, so none. Elsewhere, as on a server,
+	 * it's only drawn again once the player goes back there.
+	 */
+	private long switchTraceNanos() {
+		boolean fromSave = mc().getSingleplayerServer() != null && Settings.get().mapSavedChunks && this.mainMap && this.map.importFolder() != null;
+		return fromSave ? 0 : MapLevel.switchBakeNanos();
 	}
 
 	/**
@@ -140,8 +157,10 @@ public final class MapSession {
 			return;
 		}
 		Entity viewer = viewer();
-		int playerChunkX = viewer == null ? this.lastPlayerChunkX : viewer.blockPosition().getX() >> 4;
-		int playerChunkZ = viewer == null ? this.lastPlayerChunkZ : viewer.blockPosition().getZ() >> 4;
+		// After a change of dimension the viewer is in the next one already.
+		boolean here = viewer != null && viewer.level() == this.level;
+		int playerChunkX = here ? viewer.blockPosition().getX() >> 4 : this.lastPlayerChunkX;
+		int playerChunkZ = here ? viewer.blockPosition().getZ() >> 4 : this.lastPlayerChunkZ;
 		for (Map.Entry<Long, Pending> entry : this.pending.entrySet()) {
 			long key = entry.getKey();
 			int cx = (int) (key >> 32);
@@ -151,6 +170,9 @@ public final class MapSession {
 				boolean known = this.map.worldChunk(cx, cz) != null;
 				ChunkSnapshot snapshot = ChunkSnapshot.take(chunk, this.level);
 				this.map.put(snapshot, known ? entry.getValue().box : null, playerChunkX, playerChunkZ);
+				if (this.seenBiomes != null) {
+					this.seenBiomes.record(chunk);
+				}
 			}
 		}
 		this.pending.clear();
@@ -173,7 +195,7 @@ public final class MapSession {
 	 */
 	public static void mapChanged(String dimension) {
 		if (current != null && current.level.dimension().identifier().toString().equals(dimension)) {
-			current.end(false);
+			current.end(0);
 			current = null;
 		}
 	}
@@ -245,7 +267,7 @@ public final class MapSession {
 	 */
 	public static void close(boolean saveUnsaved) {
 		if (current != null) {
-			current.end(saveUnsaved);
+			current.end(saveUnsaved ? MapLevel.CLOSE_BAKE_NANOS : 0);
 			current = null;
 		}
 	}
@@ -294,14 +316,14 @@ public final class MapSession {
 	 */
 	private static @Nullable MapSession forLevel(@Nullable ClientLevel level) {
 		if (current != null && current.level != level) {
-			current.end(level == null);
+			current.end(level == null ? MapLevel.CLOSE_BAKE_NANOS : current.switchTraceNanos());
 			current = null;
 		}
 		if (level != null && ServerRules.mapOff(level.dimension().identifier().toString())) {
 			// The map is off in this dimension: nothing is mapped or saved there, and what was
 			// mapped before stays as it is on disk.
 			if (current != null) {
-				current.end(false);
+				current.end(0);
 				current = null;
 			}
 			return null;

@@ -295,6 +295,169 @@ final class SurfaceSaveTest {
 	}
 
 	/**
+	 * Land explored just before changing dimension reaches disk ({@code dimension-save}). Flies east
+	 * across a pre-generated strip with {@code mapSavedChunks} off, as on a server, where nothing
+	 * draws the land from the save later, then goes to the Nether at once. Checks the Overworld's
+	 * saved tiles on disk, and photographs the route after coming back far from it.
+	 */
+	static void dimensionChange(ClientGameTestContext context) {
+		List<String> failures = new ArrayList<>();
+		boolean fillBefore = context.computeOnClient(mc -> Settings.get().mapSavedChunks);
+		int viewBefore = context.computeOnClient(mc -> mc.options.renderDistance().get());
+		context.runOnClient(mc -> Settings.get().mapSavedChunks = false);
+		// Whether the land gets saved, not whether a boat VM traces it within the player's time limit.
+		MapLevel.switchLikeLeavingForTests = true;
+		Map<Long, double[]> seen = new HashMap<>();
+		Path[] storeFolder = new Path[1];
+		int[] startPos = new int[2];
+		int[] endPos = new int[2];
+		int[] queued = new int[2];
+		try (TestSingleplayerContext world = context.worldBuilder().setUseConsistentSettings(false).adjustSettings(s -> {
+			s.setName("Diorama Dimension Save");
+			s.setSeed("dimension-save-1");
+			s.setGameMode(net.minecraft.client.gui.screens.worldselection.WorldCreationUiState.SelectedGameMode.CREATIVE);
+		}).create()) {
+			context.runOnClient(mc -> mc.options.renderDistance().set(12));
+			context.waitFor(mc -> MapSession.get() != null && MapSession.get().map().chunkCount() > 100, 2400);
+			DioramaClientTest.waitUntilGenerated(context, world);
+			DioramaClientTest.settle(context, 60);
+			int[] start = context.computeOnClient(mc -> new int[] {mc.player.blockPosition().getX(), mc.player.blockPosition().getZ()});
+			startPos[0] = start[0];
+			startPos[1] = start[1];
+			int blocks = 700;
+			for (int x = (start[0] & ~15) - 256; x < start[0] + blocks + 256; x += 256) {
+				for (int z = (start[1] & ~15) - 256; z < start[1] + 256; z += 256) {
+					makeGround(context, world, x, z);
+				}
+			}
+			DioramaClientTest.waitUntilGenerated(context, world);
+			DioramaClientTest.settle(context, 60);
+
+			world.getServer().runCommand("tp @a " + start[0] + " 160 " + start[1] + " -90 0");
+			context.waitTicks(20);
+			context.runOnClient(mc -> {
+				mc.player.getAbilities().flying = true;
+				mc.player.getAbilities().setFlyingSpeed(0.05F * 35.0F / 21.6F);
+			});
+			net.minecraft.client.KeyMapping keyUp = context.computeOnClient(mc -> mc.options.keyUp);
+			net.minecraft.client.KeyMapping keySprint = context.computeOnClient(mc -> mc.options.keySprint);
+			context.getInput().holdKey(keyUp);
+			context.getInput().holdKey(keySprint);
+			try {
+				for (int tick = 0; tick < 6000; tick++) {
+					context.waitTick();
+					int posX = context.computeOnClient(mc -> {
+						mc.player.getAbilities().flying = true;
+						return mc.player.blockPosition().getX();
+					});
+					if (tick % 10 == 0) {
+						context.runOnClient(mc -> noteSeen(mc, seen));
+					}
+					if (posX - start[0] >= blocks) {
+						break;
+					}
+				}
+			} finally {
+				context.getInput().releaseKey(keyUp);
+				context.getInput().releaseKey(keySprint);
+			}
+			Map<Long, double[]> loaded = new HashMap<>();
+			String backlog = context.computeOnClient(mc -> {
+				noteSeen(mc, seen);
+				noteLoaded(mc, loaded, start[0] - 256, start[1] - 256, start[0] + blocks + 256, start[1] + 256);
+				MapSession s = MapSession.get();
+				MapLevel m = s.map();
+				storeFolder[0] = m.savedMap().folder();
+				endPos[0] = mc.player.blockPosition().getX();
+				endPos[1] = mc.player.blockPosition().getZ();
+				queued[0] = mapSize(s, MapSession.class, "pending");
+				queued[1] = mapSize(m, MapLevel.class, "unsaved");
+				return "pending=" + queued[0] + " unsaved=" + queued[1]
+					+ " inFlight=" + m.bakingCount() + " chunks=" + m.chunkCount();
+			});
+			Diorama.LOGGER.info("DimensionSave before going to the Nether: {} (seen {} chunks)", backlog, seen.size());
+			if (endPos[0] - startPos[0] < blocks) {
+				failures.add("Flight timed out after only " + (endPos[0] - startPos[0]) + " of " + blocks + " blocks");
+			}
+			if (queued[0] == 0 || queued[1] == 0) {
+				failures.add("The flight left nothing queued to save (pending=" + queued[0] + ", unsaved=" + queued[1] + "), so the trip tests nothing");
+			}
+			int sessions = context.computeOnClient(mc -> MapSession.started());
+			world.getServer().runCommand("execute in minecraft:the_nether run tp @a 0 100 0");
+			context.waitFor(mc -> MapSession.started() > sessions && MapSession.get() != null && MapSession.get().isFor(mc.level)
+				&& mc.level.dimension() == net.minecraft.world.level.Level.NETHER, 1200);
+			// Every chunk the client had loaded that the sky view can draw: the chunks beside it and south
+			// of it, which the camera's rays cross, were loaded too.
+			Map<Long, double[]> drawable = new HashMap<>();
+			for (Map.Entry<Long, double[]> e : loaded.entrySet()) {
+				int cx = (int) (e.getKey() >> 32);
+				int cz = (int) (long) e.getKey();
+				boolean all = true;
+				for (int dx = -1; dx <= 1 && all; dx++) {
+					for (int dz = -1; dz <= 6 && all; dz++) {
+						all = loaded.containsKey(ChunkSnapshot.key(cx + dx, cz + dz));
+					}
+				}
+				if (all) {
+					drawable.put(e.getKey(), e.getValue());
+				}
+			}
+			// Read as the Nether's map opens: the Overworld's is saved by then, for whatever opens it next.
+			int[] disk = checkSavedOnDisk(storeFolder[0], seen, drawable);
+			Diorama.LOGGER.info("DimensionSave on disk after going to the Nether: {}/{} interior mapped chunks missing, {}/{} loaded chunks missing",
+				disk[0], disk[1], disk[4], disk[5]);
+			if (disk[4] > 0) {
+				TileStore store = new TileStore(storeFolder[0]);
+				try {
+					List<String> missing = new ArrayList<>();
+					Map<TileKey, int[]> cache = new HashMap<>();
+					for (Map.Entry<Long, double[]> e : drawable.entrySet()) {
+						if (pixelMissing(store, cache, e.getValue())) {
+							missing.add((int) (e.getKey() >> 32) + "," + (int) (long) e.getKey());
+						}
+					}
+					Diorama.LOGGER.info("DimensionSave missing chunks: {}", missing);
+				} finally {
+					store.close();
+				}
+			}
+			if (disk[0] > 0 || disk[4] > 0) {
+				failures.add("Land loaded before going to the Nether is missing from the saved map: " + disk[4] + "/" + disk[5]
+					+ " loaded chunks, " + disk[0] + "/" + disk[1] + " interior mapped chunks");
+			}
+
+			// Back in the Overworld, far west of the route, so nothing near the route loads again.
+			int backX = startPos[0] - 400;
+			world.getServer().runCommand("execute in minecraft:overworld run tp @a " + backX + " 160 " + startPos[1]);
+			context.waitFor(mc -> mc.level.dimension() == net.minecraft.world.level.Level.OVERWORLD && MapSession.get() != null
+				&& MapSession.get().isFor(mc.level), 1200);
+			context.waitTicks(40);
+			context.setScreen(MapScreen::new);
+			double midU = (startPos[0] + endPos[0]) / 2.0;
+			double midV = Projection.v(70, startPos[1]);
+			context.runOnClient(mc -> ((MapScreen) mc.gui.screen()).lookAt(midU, midV, 0.3, TileKey.SURFACE));
+			DioramaClientTest.settle(context, 40);
+			context.takeScreenshot("dimension-save-01-route-after-nether");
+			// The far end of the route, where the land loaded last before the trip.
+			double endU = startPos[0] + blocks + 64;
+			context.runOnClient(mc -> ((MapScreen) mc.gui.screen()).lookAt(endU, midV, 1.0, TileKey.SURFACE));
+			DioramaClientTest.settle(context, 40);
+			context.takeScreenshot("dimension-save-02-route-end-after-nether");
+			context.setScreen(() -> null);
+		} finally {
+			MapLevel.switchLikeLeavingForTests = false;
+			context.runOnClient(mc -> {
+				Settings.get().mapSavedChunks = fillBefore;
+				mc.options.renderDistance().set(viewBefore);
+			});
+		}
+		Diorama.LOGGER.info("DimensionSave summary: {} failures: {}", failures.size(), failures);
+		if (!failures.isEmpty()) {
+			throw new AssertionError("Dimension save failures:\n- " + String.join("\n- ", failures));
+		}
+	}
+
+	/**
 	 * A resident surface tile starts a partial bake for a surface change, then gets evicted from
 	 * {@code MapLevel.tiles} while its partial bake is in flight (with the player far away so the
 	 * minimap does not re-bake it). Verifies the patch still reaches {@link TileStore} on disk.
@@ -797,6 +960,20 @@ final class SurfaceSaveTest {
 				int z = cz * 16 + 8;
 				int top = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
 				seen.put(key, new double[] {x + 0.5, Projection.v(top, z + 0.5) + 0.01});
+			}
+		}
+	}
+
+	/** Every chunk the client has loaded in a box, with a point on its surface in map space. */
+	private static void noteLoaded(net.minecraft.client.Minecraft mc, Map<Long, double[]> loaded, int x0, int z0, int x1, int z1) {
+		for (int cx = x0 >> 4; cx <= x1 >> 4; cx++) {
+			for (int cz = z0 >> 4; cz <= z1 >> 4; cz++) {
+				if (mc.level.getChunkSource().hasChunk(cx, cz)) {
+					int x = cx * 16 + 8;
+					int z = cz * 16 + 8;
+					int top = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+					loaded.put(ChunkSnapshot.key(cx, cz), new double[] {x + 0.5, Projection.v(top, z + 0.5) + 0.01});
+				}
 			}
 		}
 	}
