@@ -378,7 +378,6 @@ final class SurfaceSaveTest {
 			world.getServer().runCommand("execute in minecraft:the_nether run tp @a 0 100 0");
 			context.waitFor(mc -> MapSession.started() > sessions && MapSession.get() != null && MapSession.get().isFor(mc.level)
 				&& mc.level.dimension() == net.minecraft.world.level.Level.NETHER, 1200);
-			// Whatever finishes the Overworld's map off the client thread gets a moment, as a player in the Nether would give it.
 			// Every chunk the client had loaded that the sky view can draw: the chunks beside it and south
 			// of it, which the camera's rays cross, were loaded too.
 			Map<Long, double[]> drawable = new HashMap<>();
@@ -395,11 +394,8 @@ final class SurfaceSaveTest {
 					drawable.put(e.getKey(), e.getValue());
 				}
 			}
+			// Read as the Nether's map opens: the Overworld's is saved by then, for whatever opens it next.
 			int[] disk = checkSavedOnDisk(storeFolder[0], seen, drawable);
-			for (int i = 0; i < 30 && (disk[0] > 0 || disk[4] > 0); i++) {
-				context.waitTicks(20);
-				disk = checkSavedOnDisk(storeFolder[0], seen, drawable);
-			}
 			Diorama.LOGGER.info("DimensionSave on disk after going to the Nether: {}/{} interior mapped chunks missing, {}/{} loaded chunks missing",
 				disk[0], disk[1], disk[4], disk[5]);
 			if (disk[4] > 0) {
