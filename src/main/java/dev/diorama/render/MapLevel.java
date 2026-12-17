@@ -1853,9 +1853,12 @@ public final class MapLevel implements ChunkSource {
 	public static final long CLOSE_BAKE_NANOS = 15_000_000_000L;
 	/**
 	 * The same on a change of dimension, which the player waits through on the loading screen: a
-	 * walk leaves a few tiles, a fast flight a few dozen.
+	 * walk leaves a few tiles, a fast flight a few dozen. Short enough that with a bake still running
+	 * and the writer's flush the game stays clear of the five seconds after which Windows calls it
+	 * not responding. Tiles are traced furthest first, so what's left is by the portal, which loads
+	 * again when the player comes back through it.
 	 */
-	private static final long SWITCH_BAKE_NANOS = 4_000_000_000L;
+	private static final long SWITCH_BAKE_NANOS = 2_000_000_000L;
 	/**
 	 * For tests: a change of dimension takes as long as leaving the world does, so a test about what
 	 * reaches the disk doesn't depend on how fast the machine traces.

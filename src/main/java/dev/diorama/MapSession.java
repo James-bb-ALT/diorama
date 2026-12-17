@@ -137,6 +137,16 @@ public final class MapSession {
 	}
 
 	/**
+	 * How long a change of dimension traces the land the map hasn't saved yet. In singleplayer, with
+	 * the map filled in from the save, the save draws it later, so none. Elsewhere, as on a server,
+	 * it's only drawn again once the player goes back there.
+	 */
+	private long switchTraceNanos() {
+		boolean fromSave = mc().getSingleplayerServer() != null && Settings.get().mapSavedChunks && this.mainMap && this.map.importFolder() != null;
+		return fromSave ? 0 : MapLevel.switchBakeNanos();
+	}
+
+	/**
 	 * Snapshots chunks still waiting in {@link #pending} before the map closes, so land loaded
 	 * shortly before leaving reaches the saved map. Chunks the client already unloaded are skipped.
 	 */
@@ -302,9 +312,7 @@ public final class MapSession {
 	 */
 	private static @Nullable MapSession forLevel(@Nullable ClientLevel level) {
 		if (current != null && current.level != level) {
-			// Leaving the world, or going to another dimension: on a server, land the map hasn't saved
-			// yet is only drawn again once the player goes back there.
-			current.end(level == null ? MapLevel.CLOSE_BAKE_NANOS : MapLevel.switchBakeNanos());
+			current.end(level == null ? MapLevel.CLOSE_BAKE_NANOS : current.switchTraceNanos());
 			current = null;
 		}
 		if (level != null && ServerRules.mapOff(level.dimension().identifier().toString())) {
