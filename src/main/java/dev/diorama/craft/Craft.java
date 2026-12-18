@@ -83,6 +83,7 @@ final class Craft {
 	/** The map pixels its shadow may cover with its middle at {@link #shadowAreaMiddle}, found at {@link #shadowAreaAt}. */
 	int @Nullable [] shadowArea;
 	double @Nullable [] shadowAreaMiddle;
+	dev.diorama.@Nullable Facing shadowAreaFacing;
 	long shadowAreaAt;
 
 	/** The image with what nearer things hide cut out, and what it was cut for. */

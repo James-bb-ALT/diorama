@@ -749,12 +749,14 @@ final class CraftPainter {
 			&& (craft.shadowAreaMiddle == null || nanos - craft.shadowAt >= waitGap);
 		if (canBake) {
 			// By its middle, as a spinning rotor's corners move every frame while it stays put.
+			Facing facing = Projection.facing();
 			double[] middle = nowCenter != null ? nowCenter : Craft.center(pose, inputs.blocks());
 			double[] was = craft.shadowAreaMiddle;
-			if (nanos - craft.shadowAreaAt > AREA_KEPT || was == null
+			if (nanos - craft.shadowAreaAt > AREA_KEPT || was == null || craft.shadowAreaFacing != facing
 				|| Math.abs(was[0] - middle[0]) + Math.abs(was[1] - middle[1]) + Math.abs(was[2] - middle[2]) > AREA_MOVE) {
 				craft.shadowArea = this.shadowArea(inputs.blocks(), pose, inputs.style());
 				craft.shadowAreaMiddle = middle;
+				craft.shadowAreaFacing = facing;
 				craft.shadowAreaAt = nanos;
 			}
 			int[] area = craft.shadowArea;
@@ -775,7 +777,6 @@ final class CraftPainter {
 			int padU = 0;
 			int padV = 0;
 			if (craft.speed >= FAST_SPEED) {
-				Facing facing = Projection.facing();
 				double stepRun = craft.vy / tan;
 				double su = facing.x(craft.vx, craft.vz) - TileBaker.SUN_AZIMUTH_X * stepRun;
 				double sz = facing.z(craft.vx, craft.vz) - TileBaker.SUN_AZIMUTH_Z * stepRun;
@@ -783,7 +784,14 @@ final class CraftPainter {
 				padV = Math.max(-128, Math.min(128, (int) Math.round(sz * Projection.sin() * 4 * ppu)));
 			}
 			SurfaceArea ground = this.map.surfaces(TileKey.SURFACE, area[0], area[1], area[2], area[3], padU, padV);
-			boolean deferForSurface = ground.incomplete();
+			CraftShadow.Image shadow = craft.shadow;
+			CraftBlocks b = inputs.blocks();
+			double[] linear = Arrays.copyOfRange(pose, 3, 12);
+			boolean turned = shadow == null || !inputs.equals(craft.shadowFrom) || shadow.pitchSin() != Projection.sin()
+				|| shadow.silhouette() == null || CraftShadow.stale(shadow.silhouette(), linear, b);
+			// Keep waiting briefly for incoming surfaces while a valid sliding shadow is already on screen,
+			// but cast at once with the chunk heightmap fallback when no usable shadow is shown or it turned.
+			boolean deferForSurface = ground.incomplete() && hasUsable && !turned;
 			if (deferForSurface) {
 				if (!craft.shadowWaiting) {
 					craft.shadowWaiting = true;
@@ -799,22 +807,24 @@ final class CraftPainter {
 			}
 			craft.shadowAt = nanos;
 			if (!deferForSurface) {
-				CraftShadow.Image shadow = craft.shadow;
-				CraftBlocks b = inputs.blocks();
-				double[] linear = Arrays.copyOfRange(pose, 3, 12);
-				boolean turned = shadow == null || !inputs.equals(craft.shadowFrom) || shadow.pitchSin() != Projection.sin()
-					|| shadow.silhouette() == null || CraftShadow.stale(shadow.silhouette(), linear, b);
 				boolean moved = turned || !shadow.ground().same(ground)
 					|| Math.abs(shadow.pose()[0] - pose[0]) + Math.abs(shadow.pose()[1] - pose[1]) + Math.abs(shadow.pose()[2] - pose[2]) > SHADOW_STEP;
 				if (moved) {
 					// The craft as the sun sees it only changes when it turns.
 					CraftShadow.Silhouette kept = turned ? null : shadow.silhouette();
 					double[] at = pose.clone();
+					CraftShadow.Fallback fallback = null;
+					if (!this.map.roofless() && !ground.covers(area[0], area[1], area[2], area[3])) {
+						int hintY = this.surface((int) Math.floor(middle[0]), (int) Math.floor(middle[2]));
+						hintY = hintY < this.map.minY() ? (int) Math.floor(pose[1]) : hintY + 1;
+						fallback = new CraftShadow.Fallback(new HeightFallback(this.map, facing), hintY, CraftShadow.openSun(inputs.style()));
+					}
+					CraftShadow.Fallback shadowFallback = fallback;
 					craft.shadowFrom = inputs;
 					craft.shadowPending = later(() -> {
 						long start = System.nanoTime();
 						CraftShadow.Silhouette silhouette = kept != null ? kept : CraftShadow.silhouette(b, linear, inputs.looks(), inputs.style());
-						CraftShadow.Image cast = CraftShadow.cast(silhouette, at, area[0], area[1], area[2] - area[0], area[3] - area[1], ground);
+						CraftShadow.Image cast = CraftShadow.cast(silhouette, at, area[0], area[1], area[2] - area[0], area[3] - area[1], ground, shadowFallback);
 						craft.shadowCost = System.nanoTime() - start;
 						return cast;
 					}, "make a craft's shadow");
@@ -907,5 +917,40 @@ final class CraftPainter {
 	private int surface(int x, int z) {
 		ChunkSnapshot chunk = this.map.chunk(x >> 4, z >> 4);
 		return chunk == null ? Integer.MIN_VALUE : chunk.surface(x, z);
+	}
+
+	/** Single-cast chunk-surface height lookup in one {@link Facing}, caching the last chunk for sequential pixels. */
+	private static final class HeightFallback implements java.util.function.IntBinaryOperator {
+		private final MapLevel level;
+		private final Facing facing;
+		private final int minY;
+		private int lastCx = Integer.MIN_VALUE;
+		private int lastCz = Integer.MIN_VALUE;
+		private @Nullable ChunkSnapshot last;
+
+		HeightFallback(MapLevel level, Facing facing) {
+			this.level = level;
+			this.facing = facing;
+			this.minY = level.minY();
+		}
+
+		@Override
+		public int applyAsInt(int x, int z) {
+			int cx = x >> 4;
+			int cz = z >> 4;
+			ChunkSnapshot chunk = this.last;
+			if (cx != this.lastCx || cz != this.lastCz) {
+				ChunkSnapshot raw = this.level.worldChunk(this.facing.worldBlockX(cx, cz), this.facing.worldBlockZ(cx, cz));
+				chunk = raw == null || raw.maxY == Integer.MIN_VALUE ? null : raw.turned(this.facing);
+				this.lastCx = cx;
+				this.lastCz = cz;
+				this.last = chunk;
+			}
+			if (chunk == null) {
+				return Integer.MIN_VALUE;
+			}
+			int y = chunk.surface(x, z);
+			return y < this.minY ? Integer.MIN_VALUE : y + 1;
+		}
 	}
 }
