@@ -571,9 +571,9 @@ final class SurfaceSaveTest {
 
 	/**
 	 * Singleplayer with {@code mapSavedChunks} on, opened to LAN: outer south edge chunks loaded
-	 * live are left undrawn until chunks south of them load. Verifies {@code handOverLiveChunks}
-	 * does not mark those undrawn chunks {@code Progress.LIVE}, so force-loading the land around
-	 * them allows {@link SavedChunkImport} to draw them cleanly.
+	 * live are drawn without the chunks south of them, which the map guesses at (#509) until they
+	 * load. Verifies {@code handOverLiveChunks} does not mark those chunks {@code Progress.LIVE}, so
+	 * force-loading the land around them allows {@link SavedChunkImport} to draw them from the save.
 	 */
 	private static void undrawnEdgeChunksNotMarkedLive(ClientGameTestContext context, List<String> failures) {
 		context.runOnClient(mc -> {
@@ -601,42 +601,36 @@ final class SurfaceSaveTest {
 			context.waitFor(mc -> importer.listings() > initialListings && importer.idle(), 3600);
 			context.setScreen(() -> null);
 
-			// Collect all live chunks that are still transparent in TileStore (south edge), and count how many were marked LIVE.
+			// Collect the live chunks on the south edge, drawn without the chunk south of them, and count how many were marked LIVE.
 			List<int[]> transparentLive = new ArrayList<>();
 			int[] markedLiveCount = new int[1];
 			context.runOnClient(mc -> {
 				MapLevel map = MapSession.get().map();
-				TileStore store = map.savedMap();
 				for (long key : map.chunksNow().keySet()) {
 					int cx = (int) (key >> 32);
 					int cz = (int) key;
-					if (!mc.level.getChunkSource().hasChunk(cx, cz)) {
+					if (!mc.level.getChunkSource().hasChunk(cx, cz) || mc.level.getChunkSource().hasChunk(cx, cz + 1)) {
 						continue;
 					}
 					int x = cx * 16 + 8;
 					int z = cz * 16 + 8;
 					int y = mc.level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-					TileKey tk = tileAt(x, y, z);
-					int[] pixels = store.read(tk);
-					int p = pixelAt(x, y, z);
-					if (pixels == null || (pixels[p] >>> 24) == 0) {
-						transparentLive.add(new int[] {cx, cz, x, y, z});
-						if (isMarkedLive(importer, cx, cz)) {
-							markedLiveCount[0]++;
-						}
+					transparentLive.add(new int[] {cx, cz, x, y, z});
+					if (isMarkedLive(importer, cx, cz)) {
+						markedLiveCount[0]++;
 					}
 				}
 			});
-			Diorama.LOGGER.info("SurfaceSave 3: {} transparent live edge chunks, {} wrongly marked Progress.LIVE",
+			Diorama.LOGGER.info("SurfaceSave 3: {} live south edge chunks, {} wrongly marked Progress.LIVE",
 				transparentLive.size(), markedLiveCount[0]);
 			if (transparentLive.isEmpty()) {
-				failures.add("Edge chunk test found no transparent live edge chunks");
+				failures.add("Edge chunk test found no live south edge chunks");
 				return;
 			}
 			if (markedLiveCount[0] > 0) {
-				failures.add("Undrawn live edge chunks marked Progress.LIVE: " + markedLiveCount[0] + " of " + transparentLive.size());
+				failures.add("Live edge chunks drawn without the chunks south of them marked Progress.LIVE: " + markedLiveCount[0] + " of " + transparentLive.size());
 			}
-			// Pick one transparent edge chunk, move away so client and server unload it, force-load a 5x7 area around/south of it on the server, unload, save, and rescan.
+			// Pick one edge chunk, move away so client and server unload it, force-load a 5x7 area around/south of it on the server, unload, save, and rescan.
 			int[] c = transparentLive.get(0);
 			int[] upgradeTarget = null;
 			for (int[] other : transparentLive) {
@@ -690,9 +684,9 @@ final class SurfaceSaveTest {
 			if (stillMissing) {
 				failures.add("Edge chunk " + c[0] + "," + c[1] + " stayed missing even after force-loading around it and SavedChunkImport finishing (" + diag + ")");
 			}
-			// Also check that a pre-existing DSC2 saved-chunks.bin with LIVE on a still-transparent edge chunk heals on reopen.
+			// Also check that a pre-existing DSC2 saved-chunks.bin with LIVE on an edge chunk heals on reopen.
 			if (upgradeTarget == null) {
-				failures.add("Edge chunk test found no second transparent edge chunk for DSC2 upgrade check");
+				failures.add("Edge chunk test found no second edge chunk for DSC2 upgrade check");
 				return;
 			}
 			int[] c2 = upgradeTarget;
@@ -721,12 +715,6 @@ final class SurfaceSaveTest {
 			Path progressFile = importFolder.resolve("saved-chunks.bin");
 			int[] c2 = (int[]) upgradeState[2];
 			Path regionFolder = (Path) upgradeState[3];
-			int c2BeforeUpgrade = readPixelOnDisk(importFolder, tileAt(c2[2], c2[3], c2[4]), pixelAt(c2[2], c2[3], c2[4]));
-			if ((c2BeforeUpgrade >>> 24) != 0) {
-				failures.add("DSC2 upgrade target chunk " + c2[0] + "," + c2[1] + " was already drawn on disk before migration (rgb="
-					+ Integer.toHexString(c2BeforeUpgrade) + ")");
-				return;
-			}
 			writeLegacyDsc2WithLive(progressFile, regionFolder, c2[0], c2[1]);
 			context.runOnClient(mc -> Settings.get().mapSavedChunks = true);
 			try (TestSingleplayerContext reopened = save.open()) {
@@ -736,11 +724,12 @@ final class SurfaceSaveTest {
 				int listingsBefore = importer.listings();
 				context.runOnClient(mc -> importer.rescanSoon());
 				context.waitFor(mc -> importer.listings() > listingsBefore && importer.idle(), 3600);
+				// The old LIVE mark is gone, so the import draws the chunk from the save, and its picture is there.
 				boolean healed = context.computeOnClient(mc -> {
 					TileStore store = MapSession.get().map().savedMap();
 					TileKey tk = tileAt(c2[2], c2[3], c2[4]);
 					int[] pixels = store.read(tk);
-					return pixels != null && (pixels[pixelAt(c2[2], c2[3], c2[4])] >>> 24) != 0;
+					return !isMarkedLive(importer, c2[0], c2[1]) && pixels != null && (pixels[pixelAt(c2[2], c2[3], c2[4])] >>> 24) != 0;
 				});
 				context.setScreen(() -> null);
 				int magicAfter = readMagic(progressFile);
