@@ -724,17 +724,20 @@ final class SurfaceSaveTest {
 				int listingsBefore = importer.listings();
 				context.runOnClient(mc -> importer.rescanSoon());
 				context.waitFor(mc -> importer.listings() > listingsBefore && importer.idle(), 3600);
-				// The old LIVE mark is gone, so the import draws the chunk from the save, and its picture is there.
+				// The import took the chunk: its mark went from the old LIVE to when the save wrote it,
+				// which loading the old file alone doesn't do (it clears LIVE to 0). And its picture is there.
 				boolean healed = context.computeOnClient(mc -> {
 					TileStore store = MapSession.get().map().savedMap();
 					TileKey tk = tileAt(c2[2], c2[3], c2[4]);
 					int[] pixels = store.read(tk);
-					return !isMarkedLive(importer, c2[0], c2[1]) && pixels != null && (pixels[pixelAt(c2[2], c2[3], c2[4])] >>> 24) != 0;
+					int saved = regionTime(importer, c2[0], c2[1]);
+					return saved > 0 && progressTime(importer, c2[0], c2[1]) == saved
+						&& pixels != null && (pixels[pixelAt(c2[2], c2[3], c2[4])] >>> 24) != 0;
 				});
 				context.setScreen(() -> null);
 				int magicAfter = readMagic(progressFile);
-				Diorama.LOGGER.info("SurfaceSave 3 DSC2 upgrade: chunk={},{} healed={} magicAfter={}",
-					c2[0], c2[1], healed, Integer.toHexString(magicAfter));
+				Diorama.LOGGER.info("SurfaceSave 3 DSC2 upgrade: chunk={},{} healed={} prog={} reg={} magicAfter={}",
+					c2[0], c2[1], healed, progressTime(importer, c2[0], c2[1]), regionTime(importer, c2[0], c2[1]), Integer.toHexString(magicAfter));
 				if (!healed) {
 					failures.add("Legacy DSC2 LIVE edge chunk " + c2[0] + "," + c2[1] + " did not heal on reopen");
 				}
