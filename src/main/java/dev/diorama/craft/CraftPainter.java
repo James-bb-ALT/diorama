@@ -816,9 +816,7 @@ final class CraftPainter {
 					CraftShadow.Fallback fallback = null;
 					if (!this.map.roofless() && !ground.covers(area[0], area[1], area[2], area[3])) {
 						int hintY = this.surface((int) Math.floor(middle[0]), (int) Math.floor(middle[2]));
-						if (hintY == Integer.MIN_VALUE) {
-							hintY = (int) Math.floor(pose[1]);
-						}
+						hintY = hintY < this.map.minY() ? (int) Math.floor(pose[1]) : hintY + 1;
 						fallback = new CraftShadow.Fallback(new HeightFallback(this.map, facing), hintY, CraftShadow.openSun(inputs.style()));
 					}
 					CraftShadow.Fallback shadowFallback = fallback;
@@ -952,7 +950,7 @@ final class CraftPainter {
 				return Integer.MIN_VALUE;
 			}
 			int y = chunk.surface(x, z);
-			return y <= this.minY ? Integer.MIN_VALUE : y;
+			return y < this.minY ? Integer.MIN_VALUE : y + 1;
 		}
 	}
 }
