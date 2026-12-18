@@ -12,9 +12,9 @@ import org.jspecify.annotations.Nullable;
  * <p>Rays start above a tile's tallest block, and the map tilts, so the higher that is the further
  * south they start: from a build at y 2000, some 1,600 blocks. Those chunks are rarely known, and
  * a ray that reaches a chunk the map has no data for shows nothing, so one tall build would blank
- * its tile columns for as far as it reaches. Without data for a chunk the map already takes it to
- * be no taller than the tile; here only what stands below {@link #ORDINARY_TOP} counts for that,
- * and rays above {@link #missingTop} pass through missing chunks.
+ * its tile columns for as far as it reaches. Without data for a chunk the map takes it to be no
+ * taller than the land north of it ({@link MissingChunks}); here, rays above {@link #missingTop},
+ * which only counts what stands below {@link #ORDINARY_TOP}, pass through missing chunks too.
  */
 public final class TallChunks {
 	/** One above the highest y of a world no data pack has changed. */
