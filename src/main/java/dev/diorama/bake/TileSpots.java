@@ -221,9 +221,9 @@ public final class TileSpots {
 
 	/**
 	 * Whether a saved ray of a pixel row crossing block {@code (x, y, z)} of a level-0 surface tile
-	 * landed at or below it: what the saved tile shows there may stand in that block, so a guess
-	 * about a missing chunk ({@link MissingChunks}) mustn't open it. Rows the saved tile knows
-	 * nothing of don't count.
+	 * landed in that block's chunk, at or below it: what the saved tile shows there may stand in
+	 * the block, so a guess about a missing chunk ({@link MissingChunks}) mustn't open it. Rows the
+	 * saved tile knows nothing of, and rays that landed in another chunk, don't count.
 	 */
 	public static boolean landedWhenSaved(TileKey key, int @Nullable [] spots, int x, int y, int z) {
 		if (spots == null) {
@@ -245,7 +245,10 @@ public final class TileSpots {
 			}
 			int value = spots[(int) row * COLUMNS + (int) column];
 			if ((value & ~0xFFFFFF) == SPOT && y <= (short) value) {
-				return true;
+				int landedZ = (int) Math.floor(Projection.zAt(v, (short) value)) - (value >> 16 & 0xFF);
+				if (landedZ >> 4 == z >> 4) {
+					return true;
+				}
 			}
 		}
 		return false;
