@@ -219,6 +219,38 @@ public final class TileSpots {
 		return crossed;
 	}
 
+	/**
+	 * Whether a saved ray of a pixel row crossing block {@code (x, y, z)} of a level-0 surface tile
+	 * landed at or below it: what the saved tile shows there may stand in that block, so a guess
+	 * about a missing chunk ({@link MissingChunks}) mustn't open it. Rows the saved tile knows
+	 * nothing of don't count.
+	 */
+	public static boolean landedWhenSaved(TileKey key, int @Nullable [] spots, int x, int y, int z) {
+		if (spots == null) {
+			return false;
+		}
+		long column = x - (long) Math.floor(key.minU());
+		if (column < 0 || column >= COLUMNS) {
+			return false;
+		}
+		double sin = Projection.sin();
+		double cos = Projection.cos();
+		double first = Math.max(key.minV(), z * sin - (y + 1) * cos);
+		double last = Math.min(key.minV() + Projection.TILE_UNITS, (z + 1) * sin - y * cos);
+		double step = 1.0 / Projection.PIXELS_PER_UNIT;
+		for (double v = rowMiddle(first); v - step / 2 < last; v += step) {
+			long row = (long) Math.floor((v - key.minV()) * Projection.PIXELS_PER_UNIT);
+			if (row < 0 || row >= ROWS) {
+				continue;
+			}
+			int value = spots[(int) row * COLUMNS + (int) column];
+			if ((value & ~0xFFFFFF) == SPOT && y <= (short) value) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	static int encode(int y, int z, double v) {
 		int back = (int) Math.floor(Projection.zAt(v, y)) - z;
 		if (back < 0 || back > 0xFF || y != (short) y) {

@@ -305,7 +305,8 @@ public final class TileBaker {
 	 * it; see {@link MissingChunks} and {@link TallChunks}.
 	 */
 	boolean passesMissing(int x, int y, int z) {
-		return this.tall != null && y >= this.tall.missingTop || this.missing != null && this.missing.passes(x, y, z);
+		return this.tall != null && y >= this.tall.missingTop
+			|| this.missing != null && this.missing.passes(x, y, z) && !TileSpots.landedWhenSaved(this.key, this.savedSpots, x, y, z);
 	}
 
 	float hazeR;

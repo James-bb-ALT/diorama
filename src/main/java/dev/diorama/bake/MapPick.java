@@ -131,7 +131,7 @@ public final class MapPick {
 			}
 			int id = this.reader.state(x, by, bz);
 			if (id == VoxelReader.UNKNOWN) {
-				if ((this.tall == null || by < this.tall.missingTop) && (this.missing == null || !this.missing.passes(x, by, bz)) && !TileSpots.passedWhenSaved(this.tile, this.savedSpots, x, by, bz)) {
+				if ((this.tall == null || by < this.tall.missingTop) && (this.missing == null || !this.missing.passes(x, by, bz) || TileSpots.landedWhenSaved(this.tile, this.savedSpots, x, by, bz)) && !TileSpots.passedWhenSaved(this.tile, this.savedSpots, x, by, bz)) {
 					return UNKNOWN;
 				}
 				id = VoxelReader.AIR_ID;
