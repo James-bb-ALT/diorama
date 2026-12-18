@@ -35,8 +35,8 @@ public final class MapPick {
 	private final boolean depthLook;
 	/** Builds above an ordinary world's top, as the baker has them; null when no ray starts up there. */
 	private final @Nullable TallChunks tall;
-	/** As the baker has it; null where the baker has none, and picking from the world's top. */
-	private final @Nullable MissingChunks missing;
+	/** As the baker has it; null where the baker has none, picking from the world's top, and {@link #withoutGuesses}. */
+	private @Nullable MissingChunks missing;
 	private final TileKey tile;
 	/** The saved tile's spots, in the sky view: see {@link #passWhereSaved}. */
 	private int @Nullable [] savedSpots;
@@ -78,6 +78,15 @@ public final class MapPick {
 		this.rockLimit = this.depthLook ? this.base - TileBaker.CAVE_ROCK : Integer.MIN_VALUE;
 		this.tall = this.cave || this.roofless || fromWorldTop ? null : TallChunks.around(tile, source, this.startY);
 		this.missing = this.cave || this.roofless || fromWorldTop ? null : new MissingChunks(source);
+	}
+
+	/**
+	 * Stops at chunks the map has no data for instead of guessing how tall they are
+	 * ({@link MissingChunks}), for a pick that asks the saved tile there instead.
+	 */
+	public MapPick withoutGuesses() {
+		this.missing = null;
+		return this;
 	}
 
 	/**

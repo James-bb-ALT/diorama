@@ -1225,9 +1225,8 @@ public final class MapScreen extends Screen {
 			return this.shownMap(session).savedSpot(this.layer, u, v, looks, false);
 		}
 		TileKey tile = new TileKey(this.layer, (int) Math.floor(u / Projection.TILE_UNITS), (int) Math.floor(v / Projection.TILE_UNITS));
-		// With the saved tile's spots, as its bakes had them, so the pick finds what the map draws.
-		dev.diorama.data.TileStore saved = session.map().savedMap();
-		MapPick pick = new MapPick(session.map(), looks, tile, session.map().fogOfWar()).passWhereSaved(saved == null ? null : saved.spots(tile));
+		// Where the chunks are gone, the saved tile answers, off this thread.
+		MapPick pick = new MapPick(session.map(), looks, tile, session.map().fogOfWar()).withoutGuesses();
 		return switch (pick.pick(u, v)) {
 			case MapPick.FOUND -> CompletableFuture.completedFuture(new MapLevel.Spot(Projection.facing().worldPos(new BlockPos((int) Math.floor(u), pick.y, pick.z)), false));
 			case MapPick.NOTHING -> CompletableFuture.completedFuture(MapLevel.Spot.NOTHING);
