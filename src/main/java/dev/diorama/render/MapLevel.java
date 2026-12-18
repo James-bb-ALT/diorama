@@ -2169,13 +2169,17 @@ public final class MapLevel implements ChunkSource {
 		return dev.diorama.render.gpu.GpuBakeCheck.trusted(view) && dev.diorama.render.gpu.GpuTileBaker.keepsUpInBackground();
 	}
 
-	/** A sky view tile from the save: on the GPU once this GPU has shown it draws them right, else traced. */
+	/**
+	 * A sky view tile from the save: on the GPU once this GPU has shown it draws them right, else traced.
+	 * With the saved spots, as its spots are picked, so chunks the save hasn't got are passed and kept
+	 * shut the same way for both.
+	 */
 	private TileImage drawFromSave(TileKey key, ChunkSource source, BlockLooks looks, TileStore.@Nullable Saved saved) {
 		int view = this.roofless() ? dev.diorama.render.gpu.GpuBakeCheck.UNDER_ROOF : dev.diorama.render.gpu.GpuBakeCheck.SKY;
 		if (this.savedTilesOnGpu()) {
 			try {
 				CompletableFuture<dev.diorama.render.gpu.GpuTileBaker.Result> drawn = new CompletableFuture<>();
-				Runnable takeBack = dev.diorama.render.gpu.GpuTileBaker.submitBackground(dev.diorama.bake.GpuMesher.build(key, source, looks, false, null), drawn::complete);
+				Runnable takeBack = dev.diorama.render.gpu.GpuTileBaker.submitBackground(dev.diorama.bake.GpuMesher.build(key, source, looks, false, null, spotsOf(saved), false), drawn::complete);
 				dev.diorama.render.gpu.GpuTileBaker.Result result = this.awaitGpu(drawn, view);
 				if (result == null) {
 					takeBack.run();
@@ -2197,7 +2201,7 @@ public final class MapLevel implements ChunkSource {
 				dev.diorama.render.gpu.GpuBakeCheck.drawn(false);
 			}
 		}
-		return TileBaker.bake(key, source, looks, null, false, pixelsOf(saved), lightOf(saved), null, null);
+		return TileBaker.bake(key, source, looks, null, false, pixelsOf(saved), lightOf(saved), spotsOf(saved), null);
 	}
 
 	private static int @Nullable [] pixelsOf(TileStore.@Nullable Saved saved) {
