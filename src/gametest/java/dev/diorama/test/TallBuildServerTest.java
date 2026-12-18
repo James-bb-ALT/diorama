@@ -69,18 +69,17 @@ final class TallBuildServerTest {
 			context.runOnClient(mc -> ((MapScreen) mc.gui.screen()).lookAt(Projection.u(at[0] + 0.5, at[2] + 0.5),
 				Projection.v(at[0] + 0.5, at[1], at[2] + 0.5), 2, TileKey.SURFACE));
 			DioramaClientTest.settle(context, 40);
-			context.takeScreenshot("tall-build-server");
-			// What the picture shows is what counts.
-			float shown = context.computeOnClient(TallBuildServerTest::knownUnderPlayer);
-			Diorama.LOGGER.info("tall-build-server: known share of the player's chunk when the picture was taken {}", shown);
-			known = Math.min(known, shown);
+			java.nio.file.Path shot = context.takeScreenshot("tall-build-server");
 			context.setScreen(() -> null);
+			// What the picture shows is what counts: the ground around the player, in the middle of it.
+			float cloud = cloudAroundMiddle(shot);
+			Diorama.LOGGER.info("tall-build-server: share of cloud around the player in the picture {}", cloud);
 			if (!pillarSent || topY < PILLAR_TOP - 1) {
 				throw new AssertionError("The pillar never reached the client (sent " + pillarSent + ", top " + topY + "): the test no longer stands for #509");
 			}
-			if (known < 0.9F) {
-				throw new AssertionError("The chunk the player stands in is still under the clouds with a tall build south of it: "
-					+ Math.round(known * 100) + "% of it is mapped");
+			if (cloud > 0.25F) {
+				throw new AssertionError("The ground the player stands on is still under the clouds with a tall build south of it: "
+					+ Math.round(cloud * 100) + "% of the picture around them is cloud");
 			}
 			RealServer.leave(context);
 		}
@@ -114,6 +113,38 @@ final class TallBuildServerTest {
 			}
 		}
 		throw new AssertionError("The server never filled the pillar: " + command);
+	}
+
+	/**
+	 * The share of a square in the middle of the screenshot, about a chunk across here, that is
+	 * cloud: bright and nearly grey, which grass, sand, water and trees aren't. The player's marker
+	 * in the middle is a few percent of it.
+	 */
+	private static float cloudAroundMiddle(java.nio.file.Path shot) {
+		java.awt.image.BufferedImage image;
+		try {
+			image = javax.imageio.ImageIO.read(shot.toFile());
+		} catch (java.io.IOException e) {
+			throw new AssertionError(e);
+		}
+		int half = image.getHeight() / 10;
+		int cx = image.getWidth() / 2;
+		int cy = image.getHeight() / 2;
+		int cloud = 0;
+		int all = 0;
+		for (int y = cy - half; y < cy + half; y++) {
+			for (int x = cx - half; x < cx + half; x++) {
+				int rgb = image.getRGB(x, y);
+				int r = rgb >> 16 & 0xFF;
+				int g = rgb >> 8 & 0xFF;
+				int b = rgb & 0xFF;
+				all++;
+				if (Math.min(r, Math.min(g, b)) >= 185 && Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) <= 40) {
+					cloud++;
+				}
+			}
+		}
+		return (float) cloud / all;
 	}
 
 	private static long filled(RealServer server) {
