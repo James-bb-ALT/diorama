@@ -148,6 +148,8 @@ public final class TileBaker {
 	final int rayTop;
 	/** Builds above an ordinary world's top, for rays that start up there; null when no ray does. */
 	private final @Nullable TallChunks tall;
+	/** How tall chunks the map has no data for are taken to be; null in cave slices and under a roof, where no ray goes through one. */
+	private final @Nullable MissingChunks missing;
 	/** Cave slice that may only show blocks the player has seen. */
 	final boolean fogOfWar;
 	/** What to record for the overlays, or null to record nothing. */
@@ -271,6 +273,7 @@ public final class TileBaker {
 		this.caveCut = cut != null && cut.raises() ? cut : null;
 		this.startY = this.cave ? Math.min(this.base + (this.caveCut != null ? CaveCut.LIFT : 0), source.maxY()) : this.roofless ? Math.min(source.roof(), source.maxY()) : this.topY;
 		this.tall = this.lit ? null : TallChunks.around(key, source, this.startY);
+		this.missing = this.lit ? null : new MissingChunks(source);
 		double originZ = (key.minV() + this.startY * this.cos) / this.sin;
 		this.depthOrigin = -(this.sin * this.startY + this.cos * originZ);
 		this.rockLimit = this.depthLook ? this.base - CAVE_ROCK : Integer.MIN_VALUE;
@@ -297,9 +300,13 @@ public final class TileBaker {
 		return lid;
 	}
 
-	/** Whether a ray at this height goes on through a chunk the map has no data for; see {@link TallChunks}. */
-	boolean passesMissing(int y) {
-		return this.tall != null && y >= this.tall.missingTop;
+	/**
+	 * Whether a ray in block {@code (x, y, z)} of a chunk the map has no data for goes on through
+	 * it; see {@link MissingChunks} and {@link TallChunks}.
+	 */
+	boolean passesMissing(int x, int y, int z) {
+		return this.tall != null && y >= this.tall.missingTop
+			|| this.missing != null && this.missing.passes(x, y, z) && !TileSpots.landedWhenSaved(this.key, this.savedSpots, x, y, z);
 	}
 
 	float hazeR;
@@ -1009,7 +1016,7 @@ public final class TileBaker {
 			}
 			int id = this.reader.state(x, by, bz);
 			if (id == VoxelReader.UNKNOWN) {
-				if (!this.passesMissing(by) && !TileSpots.passedWhenSaved(this.key, this.savedSpots, x, by, bz)) {
+				if (!this.passesMissing(x, by, bz) && !TileSpots.passedWhenSaved(this.key, this.savedSpots, x, by, bz)) {
 					return false;
 				}
 				id = VoxelReader.AIR_ID;

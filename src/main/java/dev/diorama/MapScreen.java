@@ -1226,6 +1226,10 @@ public final class MapScreen extends Screen {
 		}
 		TileKey tile = new TileKey(this.layer, (int) Math.floor(u / Projection.TILE_UNITS), (int) Math.floor(v / Projection.TILE_UNITS));
 		MapPick pick = new MapPick(session.map(), looks, tile, session.map().fogOfWar());
+		if (session.map().savedMap() != null) {
+			// Where the chunks are gone, the saved tile answers, off this thread.
+			pick.withoutGuesses();
+		}
 		return switch (pick.pick(u, v)) {
 			case MapPick.FOUND -> CompletableFuture.completedFuture(new MapLevel.Spot(Projection.facing().worldPos(new BlockPos((int) Math.floor(u), pick.y, pick.z)), false));
 			case MapPick.NOTHING -> CompletableFuture.completedFuture(MapLevel.Spot.NOTHING);

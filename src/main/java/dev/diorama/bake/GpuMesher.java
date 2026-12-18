@@ -662,7 +662,7 @@ public final class GpuMesher {
 				}
 				int id = reader.state(x, y, z);
 				if (id == VoxelReader.UNKNOWN) {
-					if (!helper.passesMissing(y) && !helper.passedWhenSaved(x, y, z)) {
+					if (!helper.passesMissing(x, y, z) && !helper.passedWhenSaved(x, y, z)) {
 						if (fromAbove) {
 							mesh.opaque.add(x, y, z, TOP, 0, 0, 0, UNKNOWN);
 						}
@@ -1097,7 +1097,7 @@ public final class GpuMesher {
 					hereWaterHi = Math.max(hereWaterHi, i);
 					int id = reader.state(x, y, z);
 					if (id == VoxelReader.UNKNOWN) {
-						if (!helper.passesMissing(y) && !helper.passedWhenSaved(x, y, z)) {
+						if (!helper.passesMissing(x, y, z) && !helper.passedWhenSaved(x, y, z)) {
 							if (openAbove) {
 								mesh.opaque.add(x, y, z, TOP, 0, 0, 0, UNKNOWN);
 							}
