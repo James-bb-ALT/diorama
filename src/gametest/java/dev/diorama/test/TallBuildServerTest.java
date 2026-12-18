@@ -45,8 +45,13 @@ final class TallBuildServerTest {
 			server.command("weather clear");
 			server.command("tp @a " + siteX + " " + (PILLAR_TOP + 4) + " " + siteZ);
 			context.waitFor(mc -> mc.player != null && Math.abs(mc.player.getX() - siteX) < 2 && Math.abs(mc.player.getZ() - siteZ) < 2 && mc.player.onGround(), 2400);
-			context.waitFor(mc -> MapSession.get() != null && MapSession.get().map().chunkCount() > 60, 2400);
-			DioramaClientTest.settle(context, 100);
+			// Until the pillar is in the map: a bake from before it came is no answer.
+			context.waitFor(mc -> {
+				MapSession session = MapSession.get();
+				var pillar = session == null ? null : session.map().worldChunk(siteX >> 4, pillarZ >> 4);
+				return pillar != null && pillar.maxY >= PILLAR_TOP && session.map().chunkCount() > 60;
+			}, 2400);
+			DioramaClientTest.settle(context, 200);
 			float known = 0;
 			for (int i = 0; i < 30; i++) {
 				known = context.computeOnClient(TallBuildServerTest::knownUnderPlayer);
@@ -65,6 +70,10 @@ final class TallBuildServerTest {
 				Projection.v(at[0] + 0.5, at[1], at[2] + 0.5), 2, TileKey.SURFACE));
 			DioramaClientTest.settle(context, 40);
 			context.takeScreenshot("tall-build-server");
+			// What the picture shows is what counts.
+			float shown = context.computeOnClient(TallBuildServerTest::knownUnderPlayer);
+			Diorama.LOGGER.info("tall-build-server: known share of the player's chunk when the picture was taken {}", shown);
+			known = Math.min(known, shown);
 			context.setScreen(() -> null);
 			if (!pillarSent || topY < PILLAR_TOP - 1) {
 				throw new AssertionError("The pillar never reached the client (sent " + pillarSent + ", top " + topY + "): the test no longer stands for #509");
