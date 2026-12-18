@@ -79,7 +79,7 @@ final class TallBuildServerTest {
 
 	/** Where the nearest plains are, as the server's console says: land with nothing tall of its own. */
 	private static int[] plains(RealServer server) {
-		java.util.regex.Pattern found = java.util.regex.Pattern.compile("minecraft:plains is at \\[(-?\\d+), ~, (-?\\d+)\\]");
+		java.util.regex.Pattern found = java.util.regex.Pattern.compile("minecraft:plains is at \\[(-?\\d+), (?:~|-?\\d+), (-?\\d+)\\]");
 		server.command("locate biome minecraft:plains");
 		for (int i = 0; i < 120; i++) {
 			java.util.regex.Matcher m = found.matcher(server.console());
