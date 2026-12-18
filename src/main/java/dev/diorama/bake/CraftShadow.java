@@ -56,6 +56,30 @@ public final class CraftShadow {
 	private CraftShadow() {
 	}
 
+	/**
+	 * Fallback ground lookup for pixels whose {@link TileSurface} hasn't baked yet: {@code height}
+	 * returns the top surface y at turned world block (x, z) or {@link Integer#MIN_VALUE} where
+	 * there's no ground, {@code hintY} seeds the oblique ray from the ground under the craft, and
+	 * {@code sun} is the open-sky direct-sunlight share for the active style.
+	 */
+	public record Fallback(java.util.function.IntBinaryOperator height, int hintY, float sun) {
+	}
+
+	/** The share of light from the sun on an open sunlit top face, for fallback shadows. */
+	public static float openSun(MapStyle style) {
+		float[] skyTint = style.shadowTint();
+		float[] sunTint = style.sunTint();
+		float direct = style.sunStrength();
+		float ambient = style.ambient();
+		float sunLum = Lighting.luminance(direct * sunTint[0], direct * sunTint[1], direct * sunTint[2]);
+		float totalLum = Lighting.luminance(
+			ambient * skyTint[0] + direct * sunTint[0],
+			ambient * skyTint[1] + direct * sunTint[1],
+			ambient * skyTint[2] + direct * sunTint[2]
+		);
+		return sunLum / Math.max(1e-6F, totalLum);
+	}
+
 	/** Toward the sun, as a unit vector. */
 	public static double[] sun(MapStyle style) {
 		double elevation = Math.toRadians(style.sunElevation());
@@ -166,6 +190,15 @@ public final class CraftShadow {
 	 * {@code height} from ({@code pu0}, {@code pv0}). Any thread.
 	 */
 	public static Image cast(@Nullable Silhouette silhouette, double[] pose, int pu0, int pv0, int width, int height, SurfaceArea ground) {
+		return cast(silhouette, pose, pu0, pv0, width, height, ground, null);
+	}
+
+	/**
+	 * Like {@link #cast(Silhouette, double[], int, int, int, int, SurfaceArea)}, but fills pixels
+	 * whose {@link TileSurface} isn't ready yet from {@code fallback} so the shadow appears at once
+	 * without clipping at tile borders, then upgrades once the tile surface finishes. Any thread.
+	 */
+	public static Image cast(@Nullable Silhouette silhouette, double[] pose, int pu0, int pv0, int width, int height, SurfaceArea ground, @Nullable Fallback fallback) {
 		int step = 1 << (Mipmaps.LEVELS - 1);
 		int edge = (Math.max(width, height) + step - 1) / step * step;
 		Image none = new Image(edge, width, height, pu0, pv0, null, pose.clone(), silhouette, ground, Projection.sin());
@@ -184,8 +217,20 @@ public final class CraftShadow {
 			for (int px = 0; px < width; px++) {
 				int pu = pu0 + px;
 				int pv = pv0 + py;
-				float y = ground.y(pu, pv);
-				float sun = Float.isNaN(y) ? 0 : ground.sun(pu, pv);
+				float y;
+				float sun;
+				int shaded;
+				if (ground.has(pu, pv)) {
+					y = ground.y(pu, pv);
+					sun = Float.isNaN(y) ? 0 : ground.sun(pu, pv);
+					shaded = sun > 0 ? ground.shaded(pu, pv) : 0;
+				} else if (fallback != null && fallback.sun() > 0) {
+					y = fallbackY(fallback, pu, pv, ppu, sin, cos);
+					sun = Float.isNaN(y) ? 0 : fallback.sun();
+					shaded = 0;
+				} else {
+					continue;
+				}
 				if (sun <= 0) {
 					continue;
 				}
@@ -207,13 +252,12 @@ public final class CraftShadow {
 				}
 				if (dark > 0) {
 					int coverage = Math.round(255F * dark / (SAMPLES * SAMPLES));
-					int shaded = ground.shaded(pu, pv);
 					if (shaded != 0) {
 						// The ground as the tile would draw it in shade.
 						pixels[py * edge + px] = coverage << 24 | shaded & 0xFFFFFF;
 					} else {
-						// Water: takes the sun's share away, blended in sRGB, where a linear share
-						// lands as about its 1 / 2.2 power.
+						// Water or heightmap fallback: takes the sun's share away, blended in sRGB,
+						// where a linear share lands as about its 1 / 2.2 power.
 						float alpha = (float) (1 - Math.pow(1 - sun, 1 / 2.2)) * dark / (SAMPLES * SAMPLES);
 						pixels[py * edge + px] = Math.round(alpha * 255) << 24;
 					}
@@ -222,6 +266,25 @@ public final class CraftShadow {
 			}
 		}
 		return any ? new Image(edge, width, height, pu0, pv0, Mipmaps.build(pixels, edge), none.pose(), silhouette, ground, none.pitchSin()) : none;
+	}
+
+	/** Resolves the oblique ray at pixel (pu, pv) against the chunk surface heightmap in at most two lookups. */
+	private static float fallbackY(Fallback fallback, int pu, int pv, int ppu, double sin, double cos) {
+		double u = (pu + 0.5) / ppu;
+		double v = (pv + 0.5) / ppu;
+		int bx = (int) Math.floor(u);
+		int hint = fallback.hintY();
+		int z0 = (int) Math.floor((v + hint * cos) / sin);
+		int s0 = fallback.height().applyAsInt(bx, z0);
+		if (s0 == Integer.MIN_VALUE) {
+			return Float.NaN;
+		}
+		if (s0 == hint) {
+			return s0;
+		}
+		int z1 = (int) Math.floor((v + s0 * cos) / sin);
+		int s1 = fallback.height().applyAsInt(bx, z1);
+		return s1 == Integer.MIN_VALUE ? s0 : s1;
 	}
 
 	private static double[] normalize(double[] v) {

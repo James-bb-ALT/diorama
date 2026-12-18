@@ -23,6 +23,38 @@ public record SurfaceArea(int tileU0, int tileV0, int columns, int rows, @Nullab
 		return surface.index(Math.floorMod(pu, Projection.TILE_PIXELS), Math.floorMod(pv, Projection.TILE_PIXELS));
 	}
 
+	/** Whether a baked {@link TileSurface} covers map pixel (pu, pv). */
+	public boolean has(int pu, int pv) {
+		TileSurface surface = this.at(pu, pv);
+		return surface != null && index(surface, pu, pv) >= 0;
+	}
+
+	/** Whether baked {@link TileSurface}s cover all of map pixels (pu0, pv0) to (pu1, pv1). */
+	public boolean covers(int pu0, int pv0, int pu1, int pv1) {
+		if (this.incomplete || this.columns <= 0 || this.rows <= 0) {
+			return false;
+		}
+		int size = Projection.TILE_PIXELS;
+		for (int row = 0; row < this.rows; row++) {
+			int minPv = (this.tileV0 + row) * size;
+			int y0 = Math.max(pv0 - minPv, 0);
+			int y1 = Math.min(pv1 - minPv, size);
+			for (int column = 0; column < this.columns; column++) {
+				TileSurface surface = this.tiles[row * this.columns + column];
+				if (surface == null) {
+					return false;
+				}
+				int minPu = (this.tileU0 + column) * size;
+				int x0 = Math.max(pu0 - minPu, 0);
+				int x1 = Math.min(pu1 - minPu, size);
+				if (x0 < x1 && y0 < y1 && !surface.covers(x0, y0, x1, y1)) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	/** How near the camera the nearest thing a surface tile's pixel (pu, pv) shows is, in camera depth, or NaN. */
 	public float near(int pu, int pv) {
 		TileSurface surface = this.at(pu, pv);
